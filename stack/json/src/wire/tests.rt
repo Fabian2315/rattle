@@ -102,6 +102,12 @@ fn records_read_back_only_their_own_shape() {
 }
 
 #[test]
+fn identifier_name_strips_only_the_raw_prefix() {
+    assert_eq!(super::identifier_name("rate"), "rate");
+    assert_eq!(super::identifier_name("r#café"), "café");
+}
+
+#[test]
 fn raw_identifiers_write_and_read_plain_json_names() {
     let raw = RawFields { r#type: "article".into(), r#ref: Some("source".into()), name: "Elm".into() };
     let text = to_string(&raw);
