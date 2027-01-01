@@ -237,6 +237,23 @@ pub trait Pair<A, B> { type Out; }
 impl<'x, 'y> Pair<&'x u8, &'y u8> for u8 { type Out = (&'x u8, &'y u8); }
 async fn couple<'a, 'b, S: for<'x> Pair<&'x u8, &'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
 pub fn coupled<'a, 'b: 'a>(s: u8, a: &'a u8, b: &'b u8) -> impl Future<Output = ()> + 'a { couple(s, a, b) }
+
+// The caller's own bound is for all lifetimes, and the `async fn` wants it for one (#1379).
+pub trait TakesMore<A>: Takes<A> {}
+#[derive(Drop)] pub struct Held<'h>(&'h u8);
+async fn carry<'a, S: Takes<(u8, Held<'a>)> + Drop>(s: S, a: &'a u8) { let _ = s; let _ = a; }
+async fn meet<'a, 'b, S: Pair<&'a u8, &'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
+pub fn iterated<'a, C>(c: &'a C) -> impl Future<Output = ()> + 'a where for<'x> &'x C: IntoIterator { visit(c) }
+pub fn offered<'a, S: for<'x> Takes<&'x u8> + Drop + 'a>(s: S, b: &'a u8) -> impl Future<Output = ()> + 'a { choose(s, b) }
+pub fn from_above<'a, S: for<'x> TakesMore<&'x u8> + Drop + 'a>(s: S, b: &'a u8) -> impl Future<Output = ()> + 'a { choose(s, b) }
+pub fn carried<'a, S: for<'x> Takes<(u8, Held<'x>)> + Drop + 'a>(s: S, a: &'a u8) -> impl Future<Output = ()> + 'a { carry(s, a) }
+pub fn met<'a, 'b: 'a, S: for<'x, 'y> Pair<&'x u8, &'y u8> + Drop + 'a>(s: S, a: &'a u8, b: &'b u8) -> impl Future<Output = ()> + 'a { meet(s, a, b) }
+
+// It wants the caller's in another order, or the same one twice.
+async fn turn<S: for<'x, 'y> Pair<&'y u8, &'x u8> + Drop>(s: S) { let _ = s; }
+async fn match_up<S: for<'x> Pair<&'x u8, &'x u8> + Drop>(s: S) { let _ = s; }
+pub fn turned<S: for<'x, 'y> Pair<&'x u8, &'y u8> + Drop>(s: S) -> impl Future<Output = ()> { turn(s) }
+pub fn matched<S: for<'x, 'y> Pair<&'x u8, &'y u8> + Drop>(s: S) -> impl Future<Output = ()> { match_up(s) }
 END
 proving_step contracts app "${source[@]}"
 proving_step theorem app "${source[@]}" --contracts "$work/app.contracts"
@@ -265,6 +282,7 @@ pub trait Source { type Of<'a>: Iterator + Drop where Self: 'a; fn read(&mut sel
 pub trait Pair<A, B> { type Out; }
 impl<'x, 'y> Pair<&'x u8, &'y u8> for u8 { type Out = (&'x u8, &'y u8); }
 async fn couple<'a, 'b, S: for<'x> Pair<&'x u8, &'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
+async fn turn<S: for<'x, 'y> Pair<&'y u8, &'x u8> + Drop>(s: S) { let _ = s; }
 pub fn both<'a>(t: &'a u8, u: &'a u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { keep((t, u)) }
 pub fn parted(p: fn(&u8) -> &u8) -> impl Future<Output = ()> ensures { ⊥ } { part(p) }
 pub fn joined<'a>(t: &'a u8, u: &'a u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { join(t, u) }
@@ -278,6 +296,8 @@ pub fn crossed<'a, 'b, R: Source, S: Source>(r: (S::Of<'a>, &'b u8, R::Of<'b>)) 
 where R: 'b, S: 'a ensures { ⊥ } { keep(r) }
 pub fn read<'a, R: Source>(r: &'a mut R) -> impl Future<Output = ()> + 'a ensures { ⊥ } { list(r.read().enumerate()) }
 pub fn coupled<'a, 'b: 'a>(s: u8, a: &'a u8, b: &'b u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { couple(s, a, b) }
+pub fn iterated<'a, C>(c: &'a C) -> impl Future<Output = ()> + 'a where for<'x> &'x C: IntoIterator ensures { ⊥ } { visit(c) }
+pub fn turned<S: for<'x, 'y> Pair<&'x u8, &'y u8> + Drop>(s: S) -> impl Future<Output = ()> ensures { ⊥ } { turn(s) }
 
 // `stored` keeps its promise. With a false one, `stored_again` could be proved from it.
 pub fn stored<'a>(p: fn(&'a u8)) -> impl Future<Output = ()> + Drop + 'a { store(p) }
@@ -286,11 +306,11 @@ END
 proving_step contracts app "${source[@]}"
 echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' > "$work/Lib.antt"
 fails proving_step theorem app "${source[@]}" --contracts "$work/app.contracts" --antt "Lib.antt=$work/Lib.antt"
-if [ "$(grep -c 'error: ' "$work/errors")" != 13 ] || [ "$(grep -c 'goal returns, line .*⟦⊥⟧' "$work/errors")" != 13 ]; then
+if [ "$(grep -c 'error: ' "$work/errors")" != 15 ] || [ "$(grep -c 'goal returns, line .*⟦⊥⟧' "$work/errors")" != 15 ]; then
   cat "$work/errors"
   exit 1
 fi
-for name in both parted joined waited lent taken relayed visited picked crossed read coupled stored_again; do
+for name in both parted joined waited lent taken relayed visited picked crossed read coupled iterated turned stored_again; do
   grep -qF "error: \`$name\` has goals" "$work/errors" || { cat "$work/errors"; exit 1; }
 done
 
