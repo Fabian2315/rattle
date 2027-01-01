@@ -14,6 +14,18 @@ files.other = {number} files
 ";
 
 #[test]
+fn a_file_without_a_message_adds_its_language() {
+    for file in ["", "# Nothing yet.\n"] {
+        let mut catalog = Catalog::new("en").with("en", "title", "Welcome");
+        assert_eq!(catalog.load("de", file), Ok(()));
+        let missing: Vec<(String, String)> = catalog.missing().into_iter().map(|it| (it.locale, it.key)).collect();
+        assert_eq!(missing, [("de".to_string(), "title".to_string())], "{file:?}");
+        assert!(catalog.load("fr", "no sign").is_err());
+        assert_eq!(catalog.missing().len(), 1, "a file with a bad line adds no language");
+    }
+}
+
+#[test]
 fn a_language_is_read_from_its_file() {
     let mut catalog = Catalog::new("en").with("en", "title", "Old").with("en", "kept", "Kept");
     assert_eq!(catalog.load("EN", ENGLISH), Ok(()));

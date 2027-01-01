@@ -46,6 +46,8 @@ fn a_page_is_served_in_the_first_language_of_the_request_that_the_app_has() {
     catalog.load("en", "page = Page\nlost = Not found").unwrap();
     catalog.load("de", "page = Seite\nlost = Nicht gefunden").unwrap();
     catalog.load("pt-BR", "page = Página").unwrap();
+    catalog.load("es-MX", "page = Hoja").unwrap();
+    catalog.load("es-ES", "page = Página de aquí").unwrap();
     serving_with(translated_pages::<Page, _>(catalog, draw), |base| {
         let ask = |method: &str, path: &str, accept: Option<&str>| {
             let mut request = Request::new(method, &format!("{base}{path}")).unwrap();
@@ -61,6 +63,12 @@ fn a_page_is_served_in_the_first_language_of_the_request_that_the_app_has() {
             (Some("pt"), "/nowhere", 404, "pt-br", "Not found"),
             (Some("fr"), "/", 200, "en", "Page"),
             (Some("de;q=0"), "/", 200, "en", "Page"),
+            (Some("pt, pt-BR;q=0, de;q=0.5"), "/", 200, "de", "Seite"),
+            (Some("es, es-ES;q=0"), "/", 200, "es-mx", "Hoja"),
+            (Some("de-AT, de;q=0, pt;q=0.5"), "/", 200, "pt-br", "Página"),
+            (Some("pt-BR, pt;q=0, de;q=0.5"), "/", 200, "pt-br", "Página"),
+            (Some("de-AT, *;q=0"), "/", 200, "de", "Seite"),
+            (Some("de-AT, fr;q=0"), "/", 200, "de", "Seite"),
             (None, "/", 200, "en", "Page"),
         ] {
             let response = ask("GET", path, accept);

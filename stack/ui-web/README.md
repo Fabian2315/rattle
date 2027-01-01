@@ -444,8 +444,8 @@ arrive also when the site is not open. The page needs the service worker of
 | Call | Updates on the channel |
 |---|---|
 | `push::subscribe(channel, server_key)` | `Subscribed(json)`: send it to your server. Or `Denied`, `Dismissed`, `NoWorker`, `Unsupported`, `Failed(why)` |
-| `push::unsubscribe(channel)` | `Unsubscribed(address)`: tell your server to delete it |
-| `push::current(channel)` | What holds now: `Subscribed(json)`, `Unsubscribed(None)` or `Denied` |
+| `push::unsubscribe(channel)` | `Unsubscribed(Some(address))`: tell your server to delete it. Or `Unsubscribed(None)` if there was none, `NoWorker`, `Unsupported`, `Failed(why)`. It waits for a `subscribe` that is not done |
+| `push::current(channel)` | What holds now: `Subscribed(json)`, `Unsubscribed(None)` or `Denied`. Or `NoWorker`, `Unsupported`, `Failed(why)` |
 
 Only `subscribe` asks the person, so call it from a click on something that says
 what they will get. Browsers do not ask again after a no. Call `current` when the

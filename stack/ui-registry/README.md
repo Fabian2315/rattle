@@ -25,7 +25,7 @@ $STACK_OUT/ui_registry add https://HOST/registry date_picker my-app --roots root
 | Rule | Why |
 |---|---|
 | The catalog is made from the source each time and is not kept in the repository | It cannot be out of date |
-| Every file is fetched, and its SHA-256 compared, before the first is written | A project never has half a component |
+| Every file is fetched, and its SHA-256 compared, before the first is written | A file that cannot be fetched, or is another one, leaves the project as it was. A disk that fills up while the files are written can still leave a part of them |
 | A file that is there and differs stops the install, and is named | Changes made in the project are not lost |
 | `--replace` writes over such files, `--keep` leaves them and writes the others | The choice is the user's |
 | A `mod.rt` that is there is never changed, also with `--replace`: the lines it lacks are printed | It is the project's own |

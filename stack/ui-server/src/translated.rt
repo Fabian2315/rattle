@@ -3,7 +3,7 @@
 //! Pages in the language that the request asks for.
 
 use crate::{respond, with_field};
-use http::negotiate::{self, Weight};
+use http::negotiate::{self, language_weight, Element as Asked, Weight};
 use http::request::Request;
 use http::response::Response;
 use server::{Call, Handler};
@@ -21,18 +21,37 @@ use ui_state::router::{Location, Route};
 /// out. Empty when the request has no such field, or none that can be read.
 /// `Catalog::choose` takes the list, as it does a browser's.
 pub fn languages(request: &Request) -> Vec<String> {
+    listed(&asked(request))
+}
+
+/// What the request's `Accept-Language` says, with the refused ones.
+fn asked(request: &Request) -> Vec<Asked> {
     let fields = request.headers.iter().filter(|(name, _)| name.eq_ignore_ascii_case("accept-language"));
     let lines: Vec<&str> = fields.map(|(_, value)| value.as_str()).collect();
-    let mut asked = negotiate::parse(&lines.join(","));
-    asked.retain(|language| language.weight > Weight::ZERO && language.range != "*");
-    asked.sort_by_key(|language| Reverse(language.weight));
-    asked.into_iter().map(|language| language.range).collect()
+    negotiate::parse(&lines.join(","))
+}
+
+/// The languages of `languages`.
+fn listed(asked: &[Asked]) -> Vec<String> {
+    let mut wanted: Vec<&Asked> = asked.iter().filter(|language| language.weight > Weight::ZERO && language.range != "*").collect();
+    wanted.sort_by_key(|language| Reverse(language.weight));
+    wanted.into_iter().map(|language| language.range.clone()).collect()
+}
+
+/// Whether the request names this locale, or a language that it belongs to, with `q=0`, and nothing closer to it with
+/// another `q`. `*;q=0` refuses none by name.
+fn is_refused(asked: &[Asked], locale: &str) -> bool {
+    let named = |language: &&Asked| language.weight == Weight::ZERO && language.range != "*";
+    let refused: Vec<Asked> = asked.iter().filter(named).map(|language| Asked { weight: Weight::ONE, ..language.clone() }).collect();
+    !refused.is_empty() && language_weight(&refused, locale) > Weight::ZERO && language_weight(asked, locale) == Weight::ZERO
 }
 
 /// A handler that answers as [`crate::pages`] does, each page in the first of
 /// the request's languages that `catalog` has, or else in the catalog's
 /// fallback locale. `draw` gives the status and the page for a location,
 /// with its texts from the `Translations`, whose locale is the one chosen.
+/// A locale that the request refuses with `q=0` is not chosen, unless it is
+/// the fallback and nothing else is there.
 ///
 /// The document's `lang` is that locale, and `Vary: Accept-Language` keeps a
 /// cache from giving the page to a reader of another language.
@@ -52,7 +71,8 @@ fn translated_answer<R: Route>(
     draw: impl Fn(&Location<R>, &Translations) -> (u16, Element),
 ) -> Response {
     respond(call, |location| {
-        let locale = catalog.choose(languages(call.request).iter().map(String::as_str));
+        let asked = asked(call.request);
+        let locale = catalog.choose_among(listed(&asked).iter().map(String::as_str), |locale| !is_refused(&asked, locale));
         let (status, page) = draw(location, &Translations::new(Arc::clone(catalog), locale));
         with_field(crate::document(status, render_document(locale, &page)), "vary", "Accept-Language")
     })

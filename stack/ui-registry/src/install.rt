@@ -105,15 +105,22 @@ pub fn install(registry: &Registry, name: &str, project: &Path, existing: Existi
         }
         Some(text) => {
             let text = String::from_utf8_lossy(&text).into_owned();
+            let there: Vec<String> = text.lines().map(declaration).collect();
             // `mod x;` counts, however public the project made it.
             declare.retain(|line| {
                 let line = line.trim_start_matches("pub ");
                 let public = format!(" {line}");
-                !text.lines().map(str::trim).any(|has| has == line || (has.starts_with("pub") && has.ends_with(&public)))
+                !there.iter().any(|has| has == line || (has.starts_with("pub") && has.ends_with(&public)))
             });
         }
     }
     Ok(Installed { files, declare, crates: component.crates.clone() })
+}
+
+/// A line without the comment behind it, and with one space wherever it has some.
+fn declaration(line: &str) -> String {
+    let code = line.split("//").next().unwrap_or("");
+    code.split_whitespace().collect::<Vec<&str>>().join(" ").replace(" ;", ";")
 }
 
 /// The bytes at `path` under `folder`, or `None` where nothing is. A link on
@@ -158,7 +165,9 @@ fn create(to: &Path, bytes: &[u8]) -> Result<(), Refused> {
 /// Writes the new text beside the file and moves it there, so the file is the
 /// old one or the new one and never a part.
 fn replace(to: &Path, bytes: &[u8]) -> Result<(), Refused> {
-    let beside = to.with_extension("rs.new");
+    let name = |n: u32| to.with_extension(format!("rt.{n}.new"));
+    // One that is there is not ours: it is left, and the next name is taken.
+    let beside = (0..1000).map(name).find(|path| fs::symlink_metadata(path).is_err()).unwrap_or_else(|| name(0));
     create(&beside, bytes)?;
     fs::rename(&beside, to).map_err(|error| {
         let _ = fs::remove_file(&beside);

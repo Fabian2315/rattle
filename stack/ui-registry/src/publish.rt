@@ -34,7 +34,11 @@ struct Source {
 pub fn publish(name: &str, source: &Path, out: &Path) -> Result<Catalog, Refused> {
     let (catalog, files) = read(name, source)?;
     // What a reader would refuse is found here and not in a project.
-    Catalog::decode(&catalog.encode())?;
+    let encoded = catalog.encode();
+    Catalog::decode(&encoded)?;
+    if encoded.len() > MAX_BYTES {
+        return Err(Refused(format!("the catalog of {name} has more than {MAX_BYTES} bytes")));
+    }
     fs::create_dir_all(out).map_err(|error| at(out, error))?;
     if fs::read_dir(out).map_err(|error| at(out, error))?.next().is_some() {
         return Err(Refused(format!("{} is not empty", out.display())));
@@ -47,7 +51,7 @@ pub fn publish(name: &str, source: &Path, out: &Path) -> Result<Catalog, Refused
     }
     // Last, so a folder with a catalog has every file of it.
     let to = out.join(FILE);
-    fs::write(&to, catalog.encode()).map_err(|error| at(&to, error))?;
+    fs::write(&to, encoded).map_err(|error| at(&to, error))?;
     Ok(catalog)
 }
 
@@ -57,7 +61,7 @@ pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, Stri
     let root = fs::read_to_string(&root).map_err(|error| at(&root, error))?;
     let mut known: BTreeMap<Module, Source> = BTreeMap::new();
     let mut components = Vec::new();
-    for module in modules(&root, "pub mod ") {
+    for module in modules(&code(&root), "pub mod ") {
         let start = vec![module.clone()];
         let mut files = BTreeSet::new();
         let mut crates = BTreeSet::new();
@@ -72,7 +76,7 @@ pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, Stri
             }
         }
         let text = &known[&start].text;
-        if code(text).any(|line| line.contains("ui::element")) {
+        if code(text).contains("ui::element") {
             components.push(Component {
                 name: module,
                 about: about(text),
@@ -102,11 +106,12 @@ impl Source {
         if text.len() > MAX_BYTES {
             return Err(Refused(format!("{} has more than {MAX_BYTES} bytes", from.display())));
         }
+        let code = code(&text);
         let mut needs = BTreeSet::new();
-        for child in modules(&text, "mod ").chain(modules(&text, "pub mod ")) {
+        for child in modules(&code, "mod ").chain(modules(&code, "pub mod ")) {
             needs.insert([module.as_slice(), &[child]].concat());
         }
-        for (up, name) in code(&text).flat_map(supers) {
+        for (up, name) in code.lines().flat_map(supers) {
             // From here, `super` is the module's parent.
             let base = module.len().checked_sub(up).map(|depth| &module[..depth]);
             let target = base.map(|base| [base, &[name.clone()]].concat());
@@ -124,7 +129,7 @@ impl Source {
                 }
             }
         }
-        let crates = code(&text).filter_map(outside).map(str::to_string).collect();
+        let crates = code.lines().filter_map(outside).map(str::to_string).collect();
         Ok(Source { text, needs, crates })
     }
 }
@@ -134,9 +139,101 @@ fn path(module: &[String]) -> String {
     format!("{}.rt", module.join("/"))
 }
 
-/// The lines of `text` that are not comments.
-fn code(text: &str) -> impl Iterator<Item = &str> {
-    text.lines().filter(|line| !line.trim_start().starts_with("//"))
+/// `text` with a space, and the line ends that it has, in the place of each comment, string and character.
+fn code(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for (is_code, piece) in pieces(text) {
+        if is_code {
+            out.push_str(piece);
+        } else {
+            out.push(' ');
+            out.extend(piece.chars().filter(|&c| c == '\n'));
+        }
+    }
+    out
+}
+
+/// `text` cut into code (`true`) and comments, strings and characters (`false`).
+fn pieces(text: &str) -> Vec<(bool, &str)> {
+    let mut found = Vec::new();
+    let (mut start, mut at) = (0, 0);
+    while at < text.len() {
+        match literal(text, at) {
+            Some(end) => {
+                found.push((true, &text[start..at]));
+                found.push((false, &text[at..end]));
+                (start, at) = (end, end);
+            }
+            None => at += 1,
+        }
+    }
+    found.push((true, &text[start..]));
+    found
+}
+
+/// Where the comment, string or character ends that starts at the byte `at`, if one does.
+fn literal(text: &str, at: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    // Every one starts with one of these, so `at` is the start of a letter below.
+    if !b"/\"r'".contains(&bytes[at]) {
+        return None;
+    }
+    let rest = &text[at..];
+    let all = text.len();
+    if rest.starts_with("//") {
+        return Some(rest.find('\n').map_or(all, |end| at + end));
+    }
+    if rest.starts_with("/*") {
+        return Some(block_comment(rest).map_or(all, |end| at + end));
+    }
+    if rest.starts_with('"') {
+        return Some(quoted(rest, b'"').map_or(all, |end| at + end));
+    }
+    if let Some(after) = rest.strip_prefix('\'') {
+        let first = after.chars().next()?;
+        // `'a'` is a character, and `'a` without the second mark a lifetime.
+        let is_character = first == '\\' || after[first.len_utf8()..].starts_with('\'');
+        return if is_character { quoted(rest, b'\'').map(|end| at + end) } else { None };
+    }
+    let after = rest.strip_prefix('r')?;
+    let marks = after.len() - after.trim_start_matches('#').len();
+    let before = text[..at].strip_suffix(['b', 'c']).unwrap_or(&text[..at]);
+    if before.ends_with(is_name) || !after[marks..].starts_with('"') {
+        return None;
+    }
+    let close = format!("\"{}", "#".repeat(marks));
+    let inside = at + 1 + marks + 1;
+    Some(text[inside..].find(&close).map_or(all, |end| inside + end + close.len()))
+}
+
+/// Where the block comment at the start of `text` ends, with those inside it.
+fn block_comment(text: &str) -> Option<usize> {
+    let (mut depth, mut at) = (0, 0);
+    loop {
+        let next = at + text[at..].find(['/', '*'])?;
+        let (step, change) = match text[next..].as_bytes() {
+            [b'/', b'*', ..] => (2, 1),
+            [b'*', b'/', ..] => (2, -1),
+            _ => (1, 0),
+        };
+        depth += change;
+        at = next + step;
+        if depth == 0 {
+            return Some(at);
+        }
+    }
+}
+
+/// Where the string or character at the start of `text` ends, which `mark` begins and ends.
+fn quoted(text: &str, mark: u8) -> Option<usize> {
+    let mut escaped = false;
+    for (at, &byte) in text.as_bytes().iter().enumerate().skip(1) {
+        if !escaped && byte == mark {
+            return Some(at + 1);
+        }
+        escaped = !escaped && byte == b'\\';
+    }
+    None
 }
 
 /// The modules that `text` declares with `word` at the start of a line, in files of their own.
@@ -144,14 +241,20 @@ fn modules<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = String> + '
     let mut test = false;
     text.lines().filter_map(move |line| {
         let was_test = std::mem::replace(&mut test, line == "#[cfg(test)]");
-        line.strip_prefix(word)?.strip_suffix(';').filter(|_| !was_test).map(str::to_string)
+        line.strip_prefix(word)?.trim_end().strip_suffix(';').filter(|_| !was_test).map(str::to_string)
     })
 }
 
-/// `text` with `crate::` as the way up from a module this deep.
+/// `text` with `crate::` as the way up from a module this deep. What a
+/// string or a comment says stays as it is.
 fn relative(text: &str, depth: usize) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    pieces(text).into_iter().map(|(is_code, piece)| if is_code { upward(piece, depth) } else { piece.to_string() }).collect()
+}
+
+/// One piece of code of `relative`.
+fn upward(code: &str, depth: usize) -> String {
+    let mut out = String::with_capacity(code.len());
+    let mut rest = code;
     while let Some(found) = rest.find("crate::") {
         let (before, after) = rest.split_at(found);
         out.push_str(before);

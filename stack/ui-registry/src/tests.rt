@@ -52,7 +52,7 @@ impl Folder {
     /// A folder with these files in it.
     fn with(name: &str, files: &[(&str, &str)]) -> Folder {
         let folder = Folder::new(name);
-        for (path, text) in files {
+        for &(path, text) in files {
             let to = folder.0.join(path);
             fs::create_dir_all(to.parent().unwrap()).unwrap();
             fs::write(to, text).unwrap();
@@ -202,6 +202,48 @@ fn comments_and_modules_of_tests_name_no_files() {
 }
 
 #[test]
+fn what_a_string_or_a_comment_says_stays_as_it_is() {
+    let source = source("strings");
+    let more = r##"
+pub const SAID: &str = "crate::nothing::at_all \" crate::words::hello";
+pub const RAW: &str = r#"crate::nothing "crate::raw"#;
+pub const MARK: char = '"'; /* crate::nothing /* mod inner; */ crate::still */
+pub fn quote<'a>(text: &'a str) -> (&'a str, char) { (crate::words::hello(), '\'') }
+/*
+mod nothing;
+use nowhere::it;
+*/
+"##;
+    fs::write(source.0.join("card.rt"), format!("{CARD}{more}")).unwrap();
+    let (catalog, files) = read("small", &source.0).unwrap();
+    let card = catalog.component("card").unwrap();
+    assert_eq!((&card.files[..], &card.crates[..]), (&["card.rt", "part.rt", "words.rt"].map(String::from)[..], &["datetime", "ui"].map(String::from)[..]));
+    let want = more.replace("(crate::words::hello()", "(super::words::hello()");
+    assert!(files["card.rt"].ends_with(&want), "{}", files["card.rt"]);
+}
+
+#[test]
+fn a_module_with_a_comment_behind_it_is_found() {
+    let source = source("behind");
+    fs::write(source.0.join("note.rt"), NOTE.replace("mod line;", "mod line; // One line.")).unwrap();
+    let (catalog, _) = read("small", &source.0).unwrap();
+    assert_eq!(catalog.component("note").unwrap().files, ["note.rt", "note/line.rt", "words.rt"]);
+}
+
+#[test]
+fn a_catalog_that_no_reader_takes_is_not_published() {
+    let source = source("large");
+    for (name, text) in [("card.rt", CARD), ("note.rt", NOTE)] {
+        let about = format!("//! {}\n", "x".repeat(600_000));
+        fs::write(source.0.join(name), about + text.trim_start_matches("//! A note.")).unwrap();
+    }
+    let out = source.0.join("out");
+    let refused = publish("small", &source.0, &out).unwrap_err();
+    assert!(refused.0.contains("the catalog of small has more than"), "{refused}");
+    assert!(!out.exists());
+}
+
+#[test]
 fn line_ends_do_not_change_a_checksum() {
     let source = source("ends");
     let before = read("small", &source.0).unwrap();
@@ -313,7 +355,7 @@ fn a_catalog_with_a_bad_path_or_name_is_refused() {
         assert!(check_path(path).is_err(), "{path:?}");
     }
     assert!(check_path(&format!("{}.rt", "a".repeat(198))).is_err());
-    for path in ["card.rt", "a/b_2/card.rt", "com.rt", "console.rt"] {
+    for path in ["card.rt", "a/b_2/card.rt", "com.rt", "console.rt", "comp.rt", "comm.rt", "lptx.rt", "com10.rt"] {
         assert!(check_path(path).is_ok(), "{path:?}");
     }
 
@@ -379,6 +421,21 @@ fn the_projects_own_mod_file_is_never_changed() {
     let installed = install(&registry, "card", &project.0, Existing::Replace).unwrap();
     assert_eq!(installed.declare, ["pub mod card;"]);
     assert_eq!(project.text("components/mod.rt"), mine);
+    for there in ["pub mod card; // Mine.", "  pub(crate)  mod card ; /", "mod card;//", "mod card ; // Mine."] {
+        let project = Folder::with("mods-behind", &[("components/mod.rt", &format!("{mine}{there}\n"))]);
+        let installed = install(&registry, "card", &project.0, Existing::Replace).unwrap();
+        assert_eq!(installed.declare.is_empty(), !there.ends_with(" /"), "{there}");
+    }
+}
+
+#[test]
+fn a_file_that_has_the_name_of_our_copy_is_left() {
+    let work = published("beside");
+    let project = Folder::with("beside-project", &[("components/part.rt", "mine"), ("components/part.rt.0.new", "theirs")]);
+    install(&open(&work.0.join("out")), "card", &project.0, Existing::Replace).unwrap();
+    assert_eq!(project.text("components/part.rt"), work.text("out/part.rt"));
+    assert_eq!(project.text("components/part.rt.0.new"), "theirs");
+    assert!(!project.has("components/part.rt.1.new"));
 }
 
 #[test]

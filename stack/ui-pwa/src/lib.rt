@@ -25,7 +25,9 @@
 //!   versions;
 //! - it shows every push message as a notification, whatever is in it, since a
 //!   browser ends the subscription of a site that stays silent, and a click
-//!   opens only a page of the app's own origin;
+//!   opens the address in the message only if it is on the app's own origin,
+//!   and else the app's first page (where a page leads from there, such as by
+//!   a redirect, is not looked at);
 //! - a listed path that could reach outside the site's folder, or that would
 //!   need escaping in a URL, is refused, and nothing is written;
 //! - each file is written beside its place and then moved there, so a host

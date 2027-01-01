@@ -42,7 +42,8 @@ pub enum Outcome {
     Sent,
     /// The subscription is over, because the person took it back or the browser is gone. Delete it.
     Gone,
-    /// Not now. Try again after so many seconds, or, without a number, later and later.
+    /// Not now. Try again after so many seconds, which are counted from `now` if the service named a date, or, without a
+    /// number, later and later.
     Busy { retry_after: Option<u32> },
     /// It refuses this message or this server, with this status.
     Refused(u16),
@@ -112,10 +113,21 @@ impl Sender {
         Ok(match answer.status {
             200..=299 => Outcome::Sent,
             404 | 410 => Outcome::Gone,
-            429 | 500..=599 => Outcome::Busy { retry_after: answer.header("Retry-After").and_then(|text| text.trim().parse().ok()) },
+            429 | 500..=599 => Outcome::Busy { retry_after: answer.header("Retry-After").and_then(|text| seconds(text.trim(), now)) },
             status => Outcome::Refused(status),
         })
     }
+}
+
+/// How long a `Retry-After` says to wait: a number of seconds, or a date, which is 0 once it is over (RFC 9110,
+/// section 10.2.3).
+fn seconds(text: &str, now: u64) -> Option<u32> {
+    if let Ok(number) = text.parse() {
+        return Some(number);
+    }
+    let now = i64::try_from(now).ok()?;
+    let wait = datetime::http::parse(text, now)?.saturating_sub(now);
+    Some(u32::try_from(wait.max(0)).unwrap_or(u32::MAX))
 }
 
 /// RFC 8030, section 5.4.

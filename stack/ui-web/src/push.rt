@@ -12,7 +12,9 @@
 //!
 //! The properties it keeps, tested in `tests/push.rt`: the person is asked by
 //! `subscribe` and by nothing else, no is an answer like any other, and the server's key is written as JSON, so none
-//! adds code to a snippet.
+//! adds code to a snippet. Two calls that change the subscription run one after
+//! the other, so an `unsubscribe` also ends what a `subscribe` before it is
+//! still asking for.
 
 use crate::js::Answer;
 use crate::script::{ScriptError, run};
@@ -70,9 +72,27 @@ const found = await navigator.serviceWorker.getRegistration();
 if (!found) return \"no worker\";
 ";
 
+/// What stands before the code of a snippet that changes the subscription, with `LEAVE` behind it: the page's
+/// snippets of this kind take turns, whatever channel they answer on.
+const ENTER: &str = "const turns = globalThis[Symbol.for(\"ui-web.push\")] ??= {last: null};
+const before = turns.last;
+let done;
+turns.last = new Promise(next => { done = next; });
+try {
+await before;
+";
+
+/// The end of what `ENTER` begins, also after an answer or an error.
+const LEAVE: &str = "\n} finally { done(); }";
+
 /// The snippet `subscribe` sends.
 pub(crate) fn subscribe_snippet(server_key: &str) -> String {
-    format!("const text = {};\n{FIND}{SUBSCRIBE}", encode(&Value::String(server_key.to_owned())))
+    format!("const text = {};\n{ENTER}{FIND}{SUBSCRIBE}{LEAVE}", encode(&Value::String(server_key.to_owned())))
+}
+
+/// The snippet `unsubscribe` sends.
+pub(crate) fn unsubscribe_snippet() -> String {
+    format!("{ENTER}{FIND}{UNSUBSCRIBE}{LEAVE}")
 }
 
 // A subscription belongs to one server key. One with an older key is ended,
@@ -112,10 +132,11 @@ pub fn subscribe(channel: &str, server_key: &str) -> Result<(), ScriptError> {
     run(channel, &subscribe_snippet(server_key))
 }
 
-/// Ends the subscription, which answers `Unsubscribed`. The permission stays, so the person is not asked again when
+/// Ends the subscription, which answers `Unsubscribed`. If a `subscribe` is not done yet, this waits for it, so it also
+/// waits while the person is being asked. The permission stays, so the person is not asked again when
 /// they subscribe later.
 pub fn unsubscribe(channel: &str) -> Result<(), ScriptError> {
-    run(channel, &format!("{FIND}{UNSUBSCRIBE}"))
+    run(channel, &unsubscribe_snippet())
 }
 
 /// Tells what holds now, and asks nobody: `Subscribed`, `Unsubscribed(None)`, or `Denied` once the person took the

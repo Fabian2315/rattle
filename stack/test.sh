@@ -77,7 +77,7 @@ CRATES=(
   "auth:auth:http,json,crypto,session,no_panic"
   "openid:openid:foreign,json,http,crypto,x509,server,https,client,session,auth,tls"
   "passkeys:passkeys:json,http,crypto,db,session,auth,no_panic"
-  "web-push:web_push:json,crypto,session,client,no_panic"
+  "web-push:web_push:json,crypto,datetime,session,client,no_panic"
   "notes:notes:ui,http,json,server,crypto,session,db,orm,auth,middleware,https,no_panic"
   "guide:guide:ui,http,json,server,crypto,session,auth,postgres"
   "cloud-save:cloud_save:http,json,crypto,server,client,session"

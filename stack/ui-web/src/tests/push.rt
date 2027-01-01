@@ -1,6 +1,6 @@
 #![dialect(Rust)]
 
-use crate::push::{Update, current, subscribe, subscribe_snippet, unsubscribe};
+use crate::push::{Update, current, subscribe, subscribe_snippet, unsubscribe, unsubscribe_snippet};
 use crate::script::{ScriptError, in_page_event, take};
 
 #[test]
@@ -47,6 +47,47 @@ fn only_subscribe_asks_the_person() {
     assert_eq!(asks(&sent(&|| subscribe("push", "BA"))), (true, true, true));
     assert_eq!(asks(&sent(&|| unsubscribe("push"))), (false, false, true));
     assert_eq!(asks(&sent(&|| current("push"))), (false, false, false));
+}
+
+/// A page in Node whose person answers, and whose browser subscribes, only when the test says so.
+const PAGE: &str = r#"
+let held = null, allow, give;
+const asking = new Promise(next => { allow = () => next("granted"); });
+const giving = new Promise(next => { give = next; });
+globalThis.Notification = {permission: "default", requestPermission: () => asking};
+globalThis.PushManager = class {};
+const pushManager = {
+    getSubscription: async () => held,
+    subscribe: async options => {
+        await giving;
+        return held = {endpoint: "https://push.example/1", options, unsubscribe: async () => { held = null; }};
+    },
+};
+const found = {active: {}, pushManager};
+Object.defineProperty(globalThis, "navigator", {value: {serviceWorker: {getRegistration: async () => found}}, configurable: true});
+const Code = (async () => {}).constructor;
+const heard = [];
+const start = (name, code) => new Code(code)().then(it => heard.push(name + " " + (it.subscribed ? "subscribed" : it.unsubscribed ?? it)));
+const turn = () => new Promise(next => setTimeout(next, 5));
+"#;
+
+#[test]
+fn an_unsubscribe_waits_for_the_subscribe_before_it() {
+    let quoted = |code: String| json::encode(&json::Value::String(code));
+    let (on, off) = (quoted(subscribe_snippet("BA")), quoted(unsubscribe_snippet()));
+    // The second call comes while the person is asked, and then while the browser makes the subscription.
+    for first in ["await turn();", "allow(); await turn();"] {
+        let program = format!(
+            "{PAGE}start(\"on\", {on}); {first} start(\"off\", {off}); await turn();\n\
+             console.log(heard.length); allow(); await turn(); give(); await turn();\n\
+             console.log(heard.join(\", \"), held);\n\
+             start(\"again\", {off}); await turn(); console.log(heard[2]);"
+        );
+        let run = std::process::Command::new("node").args(["--input-type=module", "-e", &program]).output().expect("node runs (the stack tests need Node.js)");
+        assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
+        let want = "0\non subscribed, off https://push.example/1 null\nagain none\n";
+        assert_eq!(String::from_utf8_lossy(&run.stdout), want, "{first}");
+    }
 }
 
 #[test]

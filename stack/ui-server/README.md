@@ -19,13 +19,19 @@ let router = Router::new()
 Each page is a whole document, as `text/html; charset=utf-8`, made by [`ui::head::render_document`](../ui/README.md#the-document-head): the title, meta entries, links and scripts the page's components set go into `<head>`, and the rest is the body. Text in the page is escaped by `ui`.
 
 A page's code runs in the browser too, once its app starts there. Mark what only this server may have with [`ui::server_only!`](../ui/README.md#code-that-only-the-server-has) and build the server with `--cfg rpc_server`.
+
 ## Pages in the reader's language
+
 `translated_pages` answers each request in the first of its languages that the app has, or else in the catalog's fallback locale ([#882](https://github.com/openrattleorg/rattle/issues/882)):
+
 ```rust
 let site = ui_server::translated_pages::<Page, _>(catalog(), |location, messages| match location {
     Location::Page(page) => (200, page.draw(messages)),
     Location::NotFound(path) => (404, not_found(path, messages)),
-The closure takes the place of `Route::render`, `Route::layouts` and `Route::not_found`, which know no language: it gives the status and the page, with its texts from [`Translations`](../ui-state/README.md#translations). Redirects and methods are answered as `pages` does. The document's `lang` is the locale chosen, and `Vary: Accept-Language` tells caches that the page depends on it. `ui_server::languages(request)` is the list by itself, from `Accept-Language` with the best first, for a handler of your own. A static site (below) has no request and stays in one language.
+});
+```
+
+The closure takes the place of `Route::render`, `Route::layouts` and `Route::not_found`, which know no language: it gives the status and the page, with its texts from [`Translations`](../ui-state/README.md#translations). Redirects and methods are answered as `pages` does. A locale that the request refuses with `q=0` is passed over, unless it is the fallback and nothing else is left. The document's `lang` is the locale chosen, and `Vary: Accept-Language` tells caches that the page depends on it. `ui_server::languages(request)` is the list by itself, from `Accept-Language` with the best first, for a handler of your own. A static site (below) has no request and stays in one language.
 
 ## A static site
 

@@ -2,7 +2,7 @@
 
 //! Messages from a file: one file for each language.
 
-use super::Catalog;
+use super::{Catalog, normalize_locale};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -50,6 +50,8 @@ impl Catalog {
                 return Err(bad("this key is in the file twice"));
             }
         }
+        // A file with no message yet is a language all the same, and `missing` tells what it lacks.
+        self.messages.entry(normalize_locale(locale)).or_default();
         for (key, message) in read {
             let _ = self.insert(locale, key, &message);
         }

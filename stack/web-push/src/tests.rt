@@ -298,7 +298,11 @@ fn each_answer_is_one_outcome() {
         ("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n", Outcome::Gone),
         ("HTTP/1.1 410 Gone\r\nContent-Length: 0\r\n\r\n", Outcome::Gone),
         ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: 30\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: Some(30) }),
-        ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: Wed, 23 Dec 2026 10:00:00 GMT\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: None }),
+        // `NOW` is 08:00:00 on this day.
+        ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: Fri, 15 Jan 2027 08:01:30 GMT\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: Some(90) }),
+        ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: Wed, 23 Dec 2026 10:00:00 GMT\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: Some(0) }),
+        ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: Thu, 31 Dec 9998 10:00:00 GMT\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: Some(u32::MAX) }),
+        ("HTTP/1.1 429 Too Many Requests\r\nRetry-After: soon\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: None }),
         ("HTTP/1.1 500 No\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: None }),
         ("HTTP/1.1 503 No\r\nContent-Length: 0\r\n\r\n", Outcome::Busy { retry_after: None }),
         ("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n", Outcome::Refused(403)),
@@ -344,13 +348,13 @@ fn a_notice_holds_what_was_given() {
 fn no_part_of_the_code_can_panic_by_construction() {
     // A program built with Rattle aborts on a panic, so reading what a browser sent must not have a way to one.
     for (file, source) in [
-        ("encrypt.rs", include_str!("encrypt.rs")),
-        ("lib.rs", include_str!("lib.rs")),
-        ("notice.rs", include_str!("notice.rs")),
-        ("sender.rs", include_str!("sender.rs")),
-        ("service.rs", include_str!("service.rs")),
-        ("subscription.rs", include_str!("subscription.rs")),
-        ("vapid.rs", include_str!("vapid.rs")),
+        ("encrypt.rt", include_str!("encrypt.rt")),
+        ("lib.rt", include_str!("lib.rt")),
+        ("notice.rt", include_str!("notice.rt")),
+        ("sender.rt", include_str!("sender.rt")),
+        ("service.rt", include_str!("service.rt")),
+        ("subscription.rt", include_str!("subscription.rt")),
+        ("vapid.rt", include_str!("vapid.rt")),
     ] {
         let found = no_panic::sites(source);
         assert!(found.is_empty(), "{file} can panic here: {found:?}");
