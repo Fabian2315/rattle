@@ -292,3 +292,10 @@ fn a_page_asked_for_by_its_folder_or_with_a_query_is_the_kept_one() {
     assert_eq!(answers.lines().collect::<Vec<_>>(), want);
     fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn the_worker_shows_each_push_message_and_opens_only_its_own_pages() {
+    let sw = worker("0123456789abcdef", &["index.html".into()], "index.html");
+    assert!(sw.contains(r#"showNotification(text("title") || self.location.host, options)"#), "{sw}");
+    assert!(sw.contains("if (asked.origin === page.origin) page = asked;"), "{sw}");
+}

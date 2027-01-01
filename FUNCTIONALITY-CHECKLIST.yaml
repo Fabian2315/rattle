@@ -3945,7 +3945,7 @@ rows:
     rust: "Rust UI libraries: push notification plugins"
     openrattle: "No"
     issue: 1461
-    reason: "Not built yet: nothing in stack/ui, stack/ui-state or stack/ui-primitives provides it."
+    reason: "Built, with unit tests: stack/web-push encrypts, signs and sends, ui_web::push subscribes a browser, and the service worker of stack/ui-pwa shows the message. Missing: a browser test in the repository."
   - id: ui-biometrics
     area: frontend
     feature: "Fingerprint and face sign-in"
