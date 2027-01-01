@@ -198,6 +198,7 @@ fn comments_and_modules_of_tests_name_no_files() {
     let source = source("comments");
     let more = "\n// As in `crate::nothing::at_all`.\n#[cfg(test)]\nmod tests;\n";
     fs::write(source.0.join("card.rt"), format!("{CARD}{more}")).unwrap();
+    fs::write(source.0.join("lib.rt"), format!("{LIB}#[cfg(test)]\npub mod help;\n")).unwrap();
     let (catalog, files) = read("small", &source.0).unwrap();
     assert_eq!(catalog.component("card").unwrap().files, ["card.rt", "part.rt", "words.rt"]);
     // The copy does not name a file that it does not bring. A module of tests that is in the file stays.

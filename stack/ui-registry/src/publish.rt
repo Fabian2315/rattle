@@ -60,7 +60,7 @@ pub fn publish(name: &str, source: &Path, out: &Path) -> Result<Catalog, Refused
 
 /// The catalog of the crate in `source` and the text of each of its files.
 pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, String>), Refused> {
-    let root = text_of(&source.join("lib.rt"))?;
+    let root = without_tests(&text_of(&source.join("lib.rt"))?);
     let mut known: BTreeMap<Module, Source> = BTreeMap::new();
     let mut components = Vec::new();
     for module in modules(&code(&root), "pub mod ") {
@@ -272,11 +272,7 @@ fn with_dialect(text: &str, line: Option<&str>) -> String {
 
 /// The modules that `text` declares with `word` at the start of a line, in files of their own.
 fn modules<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = String> + 'a {
-    let mut test = false;
-    text.lines().filter_map(move |line| {
-        let was_test = std::mem::replace(&mut test, line == "#[cfg(test)]");
-        line.strip_prefix(word)?.trim_end().strip_suffix(';').filter(|_| !was_test).map(str::to_string)
-    })
+    text.lines().filter_map(move |line| line.strip_prefix(word)?.trim_end().strip_suffix(';').map(str::to_string))
 }
 
 /// `text` without the modules that only its tests have, since their files are not in the copy.

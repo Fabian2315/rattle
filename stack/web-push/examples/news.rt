@@ -35,6 +35,7 @@ mod page {
     }
 
     impl Seen {
+        /// A page that knows nothing yet: no key, no subscription, nothing to tell.
         pub fn new() -> Seen {
             Seen { key: None, answer: "none".to_owned(), telling: false, untold: VecDeque::new() }
         }
@@ -45,6 +46,7 @@ mod page {
             self.tell_next();
         }
 
+        /// Tells the server of the oldest change it has not heard of, unless an answer is still due.
         fn tell_next(&mut self) {
             while !self.telling {
                 let Some((path, body)) = self.untold.pop_front() else { return };
