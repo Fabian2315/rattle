@@ -231,6 +231,12 @@ pub fn read<'a, R: Source>(r: &'a mut R) -> impl Future<Output = ()> + 'a { list
 pub fn crossed<'a, 'b, R: Source, S: Source>(r: (S::Of<'a>, &'b u8, R::Of<'b>)) -> impl Future<Output = ()>
 where R: 'b, S: 'a { keep(r) }
 pub fn listener<'a, R: Source>(f: &'a dyn Fn(R::Of<'_>)) -> impl Future<Output = ()> + 'a where R: 'a { keep(f) }
+
+// A bound for all lifetimes may name one of the `async fn` too, and so may the type that it leaves open (#1379).
+pub trait Pair<A, B> { type Out; }
+impl<'x, 'y> Pair<&'x u8, &'y u8> for u8 { type Out = (&'x u8, &'y u8); }
+async fn couple<'a, 'b, S: for<'x> Pair<&'x u8, &'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
+pub fn coupled<'a, 'b: 'a>(s: u8, a: &'a u8, b: &'b u8) -> impl Future<Output = ()> + 'a { couple(s, a, b) }
 END
 proving_step contracts app "${source[@]}"
 proving_step theorem app "${source[@]}" --contracts "$work/app.contracts"
@@ -256,6 +262,9 @@ async fn visit<'a, C>(c: &'a C) where &'a C: IntoIterator { let _ = c; }
 async fn pick<'a, 'b, S: Takes<&'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
 async fn list<I: Iterator + Drop>(i: I) { let _ = i; }
 pub trait Source { type Of<'a>: Iterator + Drop where Self: 'a; fn read(&mut self) -> Self::Of<'_>; }
+pub trait Pair<A, B> { type Out; }
+impl<'x, 'y> Pair<&'x u8, &'y u8> for u8 { type Out = (&'x u8, &'y u8); }
+async fn couple<'a, 'b, S: for<'x> Pair<&'x u8, &'b u8> + Drop>(s: S, a: &'a u8, b: &'b u8) { let _ = s; let _ = a; let _ = b; }
 pub fn both<'a>(t: &'a u8, u: &'a u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { keep((t, u)) }
 pub fn parted(p: fn(&u8) -> &u8) -> impl Future<Output = ()> ensures { ⊥ } { part(p) }
 pub fn joined<'a>(t: &'a u8, u: &'a u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { join(t, u) }
@@ -268,6 +277,7 @@ pub fn picked<'a, 'b: 'a>(s: u8, a: &'a u8, b: &'b u8) -> impl Future<Output = (
 pub fn crossed<'a, 'b, R: Source, S: Source>(r: (S::Of<'a>, &'b u8, R::Of<'b>)) -> impl Future<Output = ()>
 where R: 'b, S: 'a ensures { ⊥ } { keep(r) }
 pub fn read<'a, R: Source>(r: &'a mut R) -> impl Future<Output = ()> + 'a ensures { ⊥ } { list(r.read().enumerate()) }
+pub fn coupled<'a, 'b: 'a>(s: u8, a: &'a u8, b: &'b u8) -> impl Future<Output = ()> + 'a ensures { ⊥ } { couple(s, a, b) }
 
 // `stored` keeps its promise. With a false one, `stored_again` could be proved from it.
 pub fn stored<'a>(p: fn(&'a u8)) -> impl Future<Output = ()> + Drop + 'a { store(p) }
@@ -276,11 +286,11 @@ END
 proving_step contracts app "${source[@]}"
 echo 'pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic' > "$work/Lib.antt"
 fails proving_step theorem app "${source[@]}" --contracts "$work/app.contracts" --antt "Lib.antt=$work/Lib.antt"
-if [ "$(grep -c 'error: ' "$work/errors")" != 12 ] || [ "$(grep -c 'goal returns, line .*⟦⊥⟧' "$work/errors")" != 12 ]; then
+if [ "$(grep -c 'error: ' "$work/errors")" != 13 ] || [ "$(grep -c 'goal returns, line .*⟦⊥⟧' "$work/errors")" != 13 ]; then
   cat "$work/errors"
   exit 1
 fi
-for name in both parted joined waited lent taken relayed visited picked crossed read stored_again; do
+for name in both parted joined waited lent taken relayed visited picked crossed read coupled stored_again; do
   grep -qF "error: \`$name\` has goals" "$work/errors" || { cat "$work/errors"; exit 1; }
 done
 
