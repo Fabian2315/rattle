@@ -22042,7 +22042,10 @@ IGNORED = {
               # Linux has a real window and pictures. These controls mutate only the unsupported stubs.
               "a_window_that_cannot_open_is_an_error", "a_picture_that_cannot_be_taken_is_an_error",
               "an_offscreen_app_that_cannot_open_is_an_error",
-              "webview_origin_and_content_type_guards"},
+              "webview_origin_and_content_type_guards",
+              # They run Node, and Rattle's std starts no process on Linux yet (KNOWN_TEST_FAILS in rattle.sh).
+              "the_worker_shows_each_push_message_and_opens_only_its_own_pages",
+              "push::an_unsubscribe_waits_for_the_subscribe_before_it"},
 }
 
 
