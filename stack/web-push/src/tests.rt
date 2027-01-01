@@ -212,6 +212,8 @@ fn a_list_names_whole_hosts() {
         ("http://127.0.0.1:99", "http://127.0.0.1:98/a", false),
         ("http://localhost:99", "http://localhost:99/a", true),
         ("http://[::1]:99", "http://[::1]:99/a", true),
+        ("http://127.0.0.2:99", "http://127.0.0.2:99/a", true),
+        ("http://LOCALHOST:99", "http://localhost:99/a", true),
     ] {
         assert_eq!(has(service, address), listed, "{service} {address}");
     }

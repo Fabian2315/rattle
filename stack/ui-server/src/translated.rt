@@ -7,6 +7,7 @@ use http::negotiate::{self, language_weight, Element as Asked, Weight};
 use http::request::Request;
 use http::response::Response;
 use server::{Call, Handler};
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::sync::Arc;
 use ui::element::Element;
@@ -33,17 +34,33 @@ fn asked(request: &Request) -> Vec<Asked> {
 
 /// The languages of `languages`.
 fn listed(asked: &[Asked]) -> Vec<String> {
-    let mut wanted: Vec<&Asked> = asked.iter().filter(|language| language.weight > Weight::ZERO && language.range != "*").collect();
-    wanted.sort_by_key(|language| Reverse(language.weight));
-    wanted.into_iter().map(|language| language.range.clone()).collect()
+    ranked(asked).into_iter().map(|language| language.range.clone()).collect()
 }
 
-/// Whether the request names this locale, or a language that it belongs to, with `q=0`, and nothing closer to it with
-/// another `q`. `*;q=0` refuses none by name.
-fn is_refused(asked: &[Asked], locale: &str) -> bool {
-    let named = |language: &&Asked| language.weight == Weight::ZERO && language.range != "*";
-    let refused: Vec<Asked> = asked.iter().filter(named).map(|language| Asked { weight: Weight::ONE, ..language.clone() }).collect();
-    !refused.is_empty() && language_weight(&refused, locale) > Weight::ZERO && language_weight(asked, locale) == Weight::ZERO
+/// What the request asks for, the best first.
+fn ranked(asked: &[Asked]) -> Vec<&Asked> {
+    let mut wanted: Vec<&Asked> = asked.iter().filter(|language| language.weight > Weight::ZERO && language.range != "*").collect();
+    wanted.sort_by_key(|language| Reverse(language.weight));
+    wanted
+}
+
+/// The `q` that the request gives this locale by its name, or by the closest language that it belongs to: `0` refuses
+/// it. `None` when it names neither; `*` names none.
+fn named_weight(asked: &[Asked], locale: &str) -> Option<Weight> {
+    let named: Vec<Asked> = asked.iter().filter(|language| language.range != "*").cloned().collect();
+    let any: Vec<Asked> = named.iter().map(|language| Asked { weight: Weight::ONE, ..language.clone() }).collect();
+    (!named.is_empty() && language_weight(&any, locale) > Weight::ZERO).then(|| language_weight(&named, locale))
+}
+
+/// The locale of `catalog` for the request. A wanted language that stands for a locale, as `en` for `en-US`, does not
+/// bring it before others when the request itself gives that locale a lower `q`.
+fn chosen<'c>(catalog: &'c Catalog, asked: &[Asked]) -> &'c str {
+    let now = Cell::new(Weight::ONE);
+    let wanted = ranked(asked).into_iter().map(|language| {
+        now.set(language.weight);
+        language.range.as_str()
+    });
+    catalog.choose_among(wanted, |locale| named_weight(asked, locale).is_none_or(|weight| weight >= now.get()))
 }
 
 /// A handler that answers as [`crate::pages`] does, each page in the first of
@@ -72,7 +89,7 @@ fn translated_answer<R: Route>(
 ) -> Response {
     respond(call, |location| {
         let asked = asked(call.request);
-        let locale = catalog.choose_among(listed(&asked).iter().map(String::as_str), |locale| !is_refused(&asked, locale));
+        let locale = chosen(catalog, &asked);
         let (status, page) = draw(location, &Translations::new(Arc::clone(catalog), locale));
         with_field(crate::document(status, render_document(locale, &page)), "vary", "Accept-Language")
     })

@@ -69,6 +69,10 @@ fn a_page_is_served_in_the_first_language_of_the_request_that_the_app_has() {
             (Some("pt-BR, pt;q=0, de;q=0.5"), "/", 200, "pt-br", "Página"),
             (Some("de-AT, *;q=0"), "/", 200, "de", "Seite"),
             (Some("de-AT, fr;q=0"), "/", 200, "de", "Seite"),
+            // The locale's own q counts, and not that of the language that led to it.
+            (Some("pt;q=1, pt-BR;q=0.1, de;q=0.9"), "/", 200, "de", "Seite"),
+            (Some("de-AT, de;q=0.3, pt;q=0.5"), "/", 200, "pt-br", "Página"),
+            (Some("pt;q=1, pt-BR;q=0.1, fr;q=0.9"), "/", 200, "pt-br", "Página"),
             (None, "/", 200, "en", "Page"),
         ] {
             let response = ask("GET", path, accept);

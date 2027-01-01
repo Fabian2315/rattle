@@ -140,8 +140,8 @@ pub fn unsubscribe(channel: &str) -> Result<(), ScriptError> {
 }
 
 /// Tells what holds now, and asks nobody: `Subscribed`, `Unsubscribed(None)`, or `Denied` once the person took the
-/// permission back. Call it when the app starts, and send what is `Subscribed` to the server again: a browser may
-/// change the address by itself.
+/// permission back. Call it in the first event of each visit (in `ui_start` it is `ScriptError::NoPage`), and send what
+/// is `Subscribed` to the server again: a browser may change the address by itself.
 pub fn current(channel: &str) -> Result<(), ScriptError> {
     run(channel, &format!("{FIND}{CURRENT}"))
 }

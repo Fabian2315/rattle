@@ -38,7 +38,7 @@ The catalog and the files come from the same place, so a checksum finds a file t
 
 ## A crate to publish
 
-`publish NAME SOURCE OUT` takes the folder of any crate's `lib.rt`. A component is a public module that uses `ui::element`, and its first sentence is what `list` shows. Its files name what they need by module (`crate::part::Part`), which the copy turns into `super::`, so that it works in any module of a project. A path to a re-export of `lib.rt` (`crate::Key`) is an error, because the copy has no such `lib.rt`. Paths are read line by line and not with a parser: a file has its modules as `mod name;` on a line of its own, and its crates as `use name::…`.
+`publish NAME SOURCE OUT` takes the folder of any crate's `lib.rt`. A component is a public module that uses `ui::element`, and its first sentence is what `list` shows. Its files name what they need by module (`crate::part::Part`), which the copy turns into `super::`, and a file without a dialect of its own gets the one of its crate, so that it works in any module of a project. A path to a re-export of `lib.rt` (`crate::Key`) is an error, because the copy has no such `lib.rt`. Paths are read line by line and not with a parser: a file has its modules as `mod name;` on a line of its own, and its crates as `use name::…`.
 
 ## Tests
 

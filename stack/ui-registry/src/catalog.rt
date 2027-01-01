@@ -108,6 +108,9 @@ impl Catalog {
             if (1..component.files.len()).any(|n| component.files[..n].contains(&component.files[n])) {
                 return Err(Refused(format!("{} has a file twice", component.name)));
             }
+            if !component.files.contains(&format!("{}.rt", component.name)) {
+                return Err(Refused(format!("{} does not have its own file", component.name)));
+            }
             if catalog.component(&component.name).is_some() {
                 return Err(Refused(format!("the catalog has {} twice", component.name)));
             }

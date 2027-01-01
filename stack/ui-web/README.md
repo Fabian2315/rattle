@@ -448,10 +448,12 @@ arrive also when the site is not open. The page needs the service worker of
 | `push::current(channel)` | What holds now: `Subscribed(json)`, `Unsubscribed(None)` or `Denied`. Or `NoWorker`, `Unsupported`, `Failed(why)` |
 
 Only `subscribe` asks the person, so call it from a click on something that says
-what they will get. Browsers do not ask again after a no. Call `current` when the
-app starts and send your server what is `Subscribed`: a browser may change the
-address, and a person can take the permission back in its settings.
-[The news example](../web-push/examples/news.rt) has all of it.
+what they will get. Browsers do not ask again after a no. Call `current` in the
+first event of each visit and send your server what is `Subscribed`: a browser
+may change the address, and a person can take the permission back in its
+settings. Like every script, it runs only from `on_event`; in `ui_start` it is
+`ScriptError::NoPage`. [The news example](../web-push/examples/news.rt) has a
+button for each of the three calls.
 
 ## Print
 

@@ -22,6 +22,9 @@ use std::path::Path;
 /// A module's path from the crate's root, such as `["rich_text", "paste"]`.
 type Module = Vec<String>;
 
+/// How a line that sets the dialect of a module begins.
+const DIALECT: &str = "#![dialect(";
+
 /// One file of the crate, ready to be copied.
 struct Source {
     text: String,
@@ -57,8 +60,7 @@ pub fn publish(name: &str, source: &Path, out: &Path) -> Result<Catalog, Refused
 
 /// The catalog of the crate in `source` and the text of each of its files.
 pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, String>), Refused> {
-    let root = source.join("lib.rt");
-    let root = fs::read_to_string(&root).map_err(|error| at(&root, error))?;
+    let root = text_of(&source.join("lib.rt"))?;
     let mut known: BTreeMap<Module, Source> = BTreeMap::new();
     let mut components = Vec::new();
     for module in modules(&code(&root), "pub mod ") {
@@ -68,7 +70,7 @@ pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, Stri
         let mut open = vec![start.clone()];
         while let Some(next) = open.pop() {
             if !known.contains_key(&next) {
-                known.insert(next.clone(), Source::read(source, &next)?);
+                known.insert(next.clone(), Source::read(source, &root, &next)?);
             }
             if files.insert(next.clone()) {
                 open.extend(known[&next].needs.iter().cloned());
@@ -96,13 +98,16 @@ pub fn read(name: &str, source: &Path) -> Result<(Catalog, BTreeMap<String, Stri
 }
 
 impl Source {
-    /// Reads the file of `module` under `source`, and finds the modules and crates it uses.
-    fn read(source: &Path, module: &Module) -> Result<Source, Refused> {
+    /// Reads the file of `module` under `source`, and finds the modules and crates it uses. `root` is the text of `lib.rt`.
+    fn read(source: &Path, root: &str, module: &Module) -> Result<Source, Refused> {
         let from = source.join(path(module));
         check_path(&path(module))?;
-        // One form of line end, so the same source has the same checksum on every system.
-        let text = fs::read_to_string(&from).map_err(|error| at(&from, error))?.replace("\r\n", "\n");
-        let text = relative(&text, module.len());
+        let text = relative(&text_of(&from)?, module.len());
+        // A module without a dialect of its own has that of the one above, which the copy does not have around it.
+        let text = match dialect(&text) {
+            Some(_) => text,
+            None => with_dialect(&text, inherited(source, root, module)?.as_deref()),
+        };
         if text.len() > MAX_BYTES {
             return Err(Refused(format!("{} has more than {MAX_BYTES} bytes", from.display())));
         }
@@ -236,6 +241,34 @@ fn quoted(text: &str, mark: u8) -> Option<usize> {
     None
 }
 
+/// The text of a file, with one form of line end, so the same source has the same checksum on every system.
+fn text_of(from: &Path) -> Result<String, Refused> {
+    Ok(fs::read_to_string(from).map_err(|error| at(from, error))?.replace("\r\n", "\n"))
+}
+
+/// The line of `text` that sets its dialect.
+fn dialect(text: &str) -> Option<String> {
+    code(text).lines().find(|line| line.starts_with(DIALECT)).map(|line| line.trim_end().to_string())
+}
+
+/// The line that sets the dialect of the nearest module above `module` that has one, up to `root`.
+fn inherited(source: &Path, root: &str, module: &Module) -> Result<Option<String>, Refused> {
+    for depth in (1..module.len()).rev() {
+        if let Some(line) = dialect(&text_of(&source.join(path(&module[..depth])))?) {
+            return Ok(Some(line));
+        }
+    }
+    Ok(dialect(root))
+}
+
+/// `text` with `line` behind the comment at its top, where an attribute of a whole file may stand.
+fn with_dialect(text: &str, line: Option<&str>) -> String {
+    let Some(line) = line else { return text.to_string() };
+    let is_top = |line: &&str| line.trim().is_empty() || (line.starts_with("//") && !line.starts_with("//!") && !line.starts_with("///"));
+    let top: usize = text.split_inclusive('\n').take_while(is_top).map(str::len).sum();
+    format!("{}{line}\n\n{}", &text[..top], &text[top..])
+}
+
 /// The modules that `text` declares with `word` at the start of a line, in files of their own.
 fn modules<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = String> + 'a {
     let mut test = false;
@@ -279,7 +312,13 @@ fn supers(line: &str) -> Vec<(usize, String)> {
     let mut found = Vec::new();
     let mut rest = line;
     while let Some(start) = rest.find("super::") {
-        rest = &rest[start..];
+        let (before, after) = rest.split_at(start);
+        rest = after;
+        // The end of another name, such as `not_super::`.
+        if before.ends_with(is_name) {
+            rest = &rest["super::".len()..];
+            continue;
+        }
         let mut up = 0;
         while let Some(after) = rest.strip_prefix("super::") {
             up += 1;

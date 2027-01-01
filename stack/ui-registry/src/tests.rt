@@ -172,6 +172,7 @@ fn every_public_module_of_ui_primitives_is_a_component_or_a_known_helper() {
     assert_eq!(picker.crates, ["datetime", "ui"]);
     for (path, text) in &files {
         assert_eq!(catalog.checksum(path), Some(checksum(text.as_bytes()).as_str()));
+        assert_eq!(text.lines().filter(|line| *line == "#![dialect(Rust)]").count(), 1, "{path}");
     }
 }
 
@@ -220,6 +221,34 @@ use nowhere::it;
     assert_eq!((&card.files[..], &card.crates[..]), (&["card.rt", "part.rt", "words.rt"].map(String::from)[..], &["datetime", "ui"].map(String::from)[..]));
     let want = more.replace("(crate::words::hello()", "(super::words::hello()");
     assert!(files["card.rt"].ends_with(&want), "{}", files["card.rt"]);
+}
+
+#[test]
+fn a_copy_has_the_dialect_that_its_module_had() {
+    let source = source("dialect");
+    fs::write(source.0.join("lib.rt"), format!("// Ours.\n\n#![dialect(Rust)]\n\n{LIB}")).unwrap();
+    fs::write(source.0.join("card.rt"), format!("// Ours.\n// Yours.\n\n{CARD}")).unwrap();
+    fs::write(source.0.join("words.rt"), format!("#![dialect(Other)]\n\n{WORDS}")).unwrap();
+    let (_, files) = read("small", &source.0).unwrap();
+    assert_eq!(files["card.rt"], format!("// Ours.\n// Yours.\n\n#![dialect(Rust)]\n\n{}", CARD.replace("crate::", "super::")));
+    assert_eq!(files["part.rt"], format!("#![dialect(Rust)]\n\n{PART}"));
+    assert_eq!(files["words.rt"], format!("#![dialect(Other)]\n\n{WORDS}"), "its own stays");
+    assert!(files["note/line.rt"].starts_with("#![dialect(Rust)]\n\nuse"), "{}", files["note/line.rt"]);
+
+    // The one above is nearer than the root.
+    fs::write(source.0.join("note.rt"), format!("#![dialect(Other)]\n\n{NOTE}")).unwrap();
+    let (_, files) = read("small", &source.0).unwrap();
+    assert!(files["note/line.rt"].starts_with("#![dialect(Other)]\n\nuse"), "{}", files["note/line.rt"]);
+}
+
+#[test]
+fn a_name_that_ends_in_super_is_no_way_up() {
+    let source = source("not_super");
+    fs::write(source.0.join("lib.rt"), format!("pub mod not_super;\n{LIB}")).unwrap();
+    fs::write(source.0.join("not_super.rt"), "//! Words.\n\npub fn bye() {}\n").unwrap();
+    fs::write(source.0.join("card.rt"), format!("{CARD}use crate::not_super::bye as _;\n")).unwrap();
+    let (catalog, _) = read("small", &source.0).unwrap();
+    assert_eq!(catalog.component("card").unwrap().files, ["card.rt", "not_super.rt", "part.rt", "words.rt"]);
 }
 
 #[test]
@@ -372,6 +401,7 @@ fn a_catalog_with_a_bad_path_or_name_is_refused() {
         (&sum[..], &sum.to_uppercase()[..], "SHA-256"),
         ("[\"card.rt\"]", "[\"card.rt\",\"part.rt\"]", "does not have"),
         ("[\"card.rt\"]", "[\"card.rt\",\"card.rt\"]", "a file twice"),
+        ("[\"card.rt\"]", "[]", "its own file"),
         ("\"name\":\"card\"", "\"name\":\"../card\"", "not one"),
         ("[\"ui\"]", "[\"ui; rm\"]", "not one"),
         ("A card.", "A\\u001b[2Jcard.", "about"),
