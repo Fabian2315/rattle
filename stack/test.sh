@@ -50,6 +50,7 @@ CRATES=(
   "metrics:metrics:http,server,no_panic"
   "client:client:http,ws,server,tls,x509,crypto"
   "load:load:http,server,client"
+  "ui-registry:ui_registry:ui,datetime,ui_primitives,http,json,crypto,tls,x509,server,https,client"
   "middleware:middleware:http,server,compress,no_panic"
   "object-store:object_store:json,datetime,http,crypto,tls,x509,server,https,client"
   "log:log:http,json,server,datetime"
