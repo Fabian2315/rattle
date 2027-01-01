@@ -102,7 +102,7 @@ impl Source {
     fn read(source: &Path, root: &str, module: &Module) -> Result<Source, Refused> {
         let from = source.join(path(module));
         check_path(&path(module))?;
-        let text = relative(&text_of(&from)?, module.len());
+        let text = relative(&without_tests(&text_of(&from)?), module.len());
         // A module without a dialect of its own has that of the one above, which the copy does not have around it.
         let text = match dialect(&text) {
             Some(_) => text,
@@ -134,7 +134,8 @@ impl Source {
                 }
             }
         }
-        let crates = code.lines().filter_map(outside).map(str::to_string).collect();
+        let own: BTreeSet<&str> = code.lines().filter_map(declared).collect();
+        let crates = code.lines().filter_map(outside).filter(|name| !own.contains(name)).map(str::to_string).collect();
         Ok(Source { text, needs, crates })
     }
 }
@@ -145,7 +146,7 @@ fn path(module: &[String]) -> String {
 }
 
 /// `text` with a space, and the line ends that it has, in the place of each comment, string and character.
-fn code(text: &str) -> String {
+pub(crate) fn code(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for (is_code, piece) in pieces(text) {
         if is_code {
@@ -276,6 +277,26 @@ fn modules<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = String> + '
         let was_test = std::mem::replace(&mut test, line == "#[cfg(test)]");
         line.strip_prefix(word)?.trim_end().strip_suffix(';').filter(|_| !was_test).map(str::to_string)
     })
+}
+
+/// `text` without the modules that only its tests have, since their files are not in the copy.
+fn without_tests(text: &str) -> String {
+    let code = code(text);
+    let lines: Vec<&str> = code.lines().map(str::trim_end).collect();
+    let is_mark = |at: usize| {
+        let next = lines.get(at + 1).copied().unwrap_or("");
+        lines.get(at) == Some(&"#[cfg(test)]") && next.ends_with(';') && declared(next).is_some()
+    };
+    let kept = text.split_inclusive('\n').enumerate().filter(|(at, _)| !is_mark(*at) && !at.checked_sub(1).is_some_and(is_mark));
+    kept.map(|(_, line)| line).collect()
+}
+
+/// The module that a line declares, in a file of its own or not.
+fn declared(line: &str) -> Option<&str> {
+    let line = line.trim_start();
+    let line = line.strip_prefix("pub").map_or(line, |line| line.strip_prefix('(').and_then(|line| line.split_once(')')).map_or(line, |(_, line)| line));
+    let name = line.trim_start().strip_prefix("mod ")?.trim_start();
+    Some(&name[..name.find(|c| !is_name(c)).unwrap_or(name.len())])
 }
 
 /// `text` with `crate::` as the way up from a module this deep. What a

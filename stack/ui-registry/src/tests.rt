@@ -198,8 +198,23 @@ fn comments_and_modules_of_tests_name_no_files() {
     let source = source("comments");
     let more = "\n// As in `crate::nothing::at_all`.\n#[cfg(test)]\nmod tests;\n";
     fs::write(source.0.join("card.rt"), format!("{CARD}{more}")).unwrap();
-    let (catalog, _) = read("small", &source.0).unwrap();
+    let (catalog, files) = read("small", &source.0).unwrap();
     assert_eq!(catalog.component("card").unwrap().files, ["card.rt", "part.rt", "words.rt"]);
+    // The copy does not name a file that it does not bring. A module of tests that is in the file stays.
+    let copy = |text: &str| format!("{}{text}", CARD.replace("crate::", "super::"));
+    assert_eq!(files["card.rt"], copy("\n// As in `crate::nothing::at_all`.\n"));
+    let inside = "#[cfg(test)]\nmod tests {}\n#[cfg(test)]\nfn help() {}\n";
+    fs::write(source.0.join("card.rt"), format!("{CARD}{inside}#[cfg(test)]\npub(crate) mod more; // Help.\n// The end.\n")).unwrap();
+    assert_eq!(read("small", &source.0).unwrap().1["card.rt"], copy(&format!("{inside}// The end.\n")));
+}
+
+#[test]
+fn a_module_of_the_file_itself_is_no_crate() {
+    let source = source("own");
+    let more = "use line::write as _;\nuse inner::it as _;\nuse outer::it as _;\npub(crate) mod inner { pub fn it() {} }\n";
+    fs::write(source.0.join("note.rt"), format!("{NOTE}{more}")).unwrap();
+    let (catalog, _) = read("small", &source.0).unwrap();
+    assert_eq!(catalog.component("note").unwrap().crates, ["datetime", "outer", "ui"]);
 }
 
 #[test]
@@ -379,7 +394,7 @@ fn a_folder_is_held_to_its_checksums_and_its_size() {
 fn a_catalog_with_a_bad_path_or_name_is_refused() {
     for path in [
         "../card.rt", "/card.rt", "a/../card.rt", "a//card.rt", "./card.rt", "card.txt", "card", ".rt", "Card.rt",
-        "a\\card.rt", "c:card.rt", "mod.rt", "a/mod.rt", "lib.rt", "main.rt", "nul.rt", "com1.rt", "aux/card.rt", "card.rt\n.rt", "1card.rt", "card.rt/a.rt",
+        "a\\card.rt", "c:card.rt", "mod.rt", "a/mod.rt", "lib.rt", "main.rt", "nul.rt", "com1.rt", "aux/card.rt", "type.rt", "async/card.rt", "ghost.rt", "card.rt\n.rt", "1card.rt", "card.rt/a.rt",
     ] {
         assert!(check_path(path).is_err(), "{path:?}");
     }
@@ -445,7 +460,7 @@ fn a_changed_file_stops_the_install_unless_a_flag_says_otherwise() {
 #[test]
 fn the_projects_own_mod_file_is_never_changed() {
     let work = published("mods");
-    let mine = "// mod card;\nmod part;\npub(crate) mod words;\n";
+    let mine = "// mod card;\n/*\npub mod card;\n*/\nmod part;\npub(crate) mod words;\n";
     let project = Folder::with("mods-project", &[("components/mod.rt", mine)]);
     let registry = open(&work.0.join("out"));
     let installed = install(&registry, "card", &project.0, Existing::Replace).unwrap();

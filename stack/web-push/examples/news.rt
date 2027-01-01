@@ -13,6 +13,7 @@
 
 #[cfg(target_arch = "wasm32")]
 mod page {
+    use std::collections::VecDeque;
     use ui::element::{Element, Node};
     use ui_state::events::{Control, Event};
     use ui_state::runtime::{App, Outbox};
@@ -22,36 +23,72 @@ mod page {
     /// The page: three buttons and the last answer.
     pub struct News;
 
+    /// What the page knows.
+    pub struct Seen {
+        /// The server's public key. The button to subscribe waits for it: a browser may refuse to ask the person once
+        /// the click is over, so nothing may be fetched in between.
+        key: Option<String>,
+        answer: String,
+        /// Whether the server is being told something. It hears of one change after the other.
+        telling: bool,
+        untold: VecDeque<(&'static str, String)>,
+    }
+
+    impl Seen {
+        pub fn new() -> Seen {
+            Seen { key: None, answer: "none".to_owned(), telling: false, untold: VecDeque::new() }
+        }
+
+        /// Tells the server what holds, after what it is being told now.
+        fn tell(&mut self, path: &'static str, body: String) {
+            self.untold.push_back((path, body));
+            self.tell_next();
+        }
+
+        fn tell_next(&mut self) {
+            while !self.telling {
+                let Some((path, body)) = self.untold.pop_front() else { return };
+                self.telling = js::fetch("told", path, "POST", Some(&body)).is_ok();
+            }
+        }
+    }
+
     /// A button whose name is also its id and the event that it sends.
-    fn button(name: &str) -> Element {
+    fn button(name: &str, works: bool) -> Element {
         let button = Node::new("button").unwrap().attr("data-on-click", name).unwrap().attr("id", name).unwrap();
+        let button = if works { button } else { button.attr("disabled", "").unwrap() };
         Element::node(button.child(Element::text(name)).unwrap())
     }
 
     impl App for News {
-        type State = String;
+        type State = Seen;
         type Msg = ();
 
-        fn update(_: &mut String, _: (), _: &mut Outbox<()>) {}
+        fn update(_: &mut Seen, _: (), _: &mut Outbox<()>) {}
 
-        fn on_event(answer: &mut String, name: &str, event: Event<'_>, _: &mut Control, _: &mut Outbox<()>) {
+        fn on_event(seen: &mut Seen, name: &str, event: Event<'_>, _: &mut Control, _: &mut Outbox<()>) {
             let queued = match (name, event) {
-                ("subscribe", _) => js::fetch("key", "/key", "GET", None).is_ok(),
+                // The boot script sends this once the page is there.
+                ("ready", _) => js::fetch("key", "/key", "GET", None).is_ok(),
+                ("subscribe", _) => seen.key.as_ref().is_some_and(|key| push::subscribe("push", key).is_ok()),
                 ("unsubscribe", _) => push::unsubscribe("push").is_ok(),
                 ("current", _) => push::current("push").is_ok(),
-                ("key", Event::Custom { detail, .. }) => match Answer::read(detail) {
-                    Some(Answer::Done(value)) => Response::read(&value).is_some_and(|key| push::subscribe("push", &key.body).is_ok()),
-                    _ => false,
-                },
+                ("key", Event::Custom { detail, .. }) => {
+                    if let Some(Answer::Done(value)) = Answer::read(detail) {
+                        seen.key = Response::read(&value).filter(|key| key.status == 200).map(|key| key.body);
+                    }
+                    seen.answer = if seen.key.is_some() { "ready" } else { "no key" }.to_owned();
+                    return;
+                }
                 ("push", Event::Custom { detail, .. }) => {
                     let update = Update::read(detail);
                     // The server has to know what holds.
                     match &update {
-                        Some(Update::Subscribed(text)) => _ = js::fetch("told", "/subscribe", "POST", Some(text)),
-                        Some(Update::Unsubscribed(Some(address))) => _ = js::fetch("told", "/unsubscribe", "POST", Some(address)),
+                        Some(Update::Subscribed(text)) => seen.tell("/subscribe", text.clone()),
+                        Some(Update::Unsubscribed(Some(address))) => seen.tell("/unsubscribe", address.clone()),
                         _ => {}
                     }
-                    *answer = match update {
+                    seen.answer = match update {
                         Some(Update::Subscribed(_)) => "Subscribed".to_owned(),
                         Some(Update::Unsubscribed(address)) => format!("Unsubscribed {}", address.is_some()),
                         other => format!("{other:?}"),
@@ -60,19 +97,21 @@ mod page {
                 }
                 ("told", Event::Custom { detail, .. }) => {
                     if let Some(Answer::Done(value)) = Answer::read(detail) {
-                        *answer += &Response::read(&value).map_or(String::new(), |told| format!(", server {}", told.status));
+                        seen.answer += &Response::read(&value).map_or(String::new(), |told| format!(", server {}", told.status));
                     }
+                    seen.telling = false;
+                    seen.tell_next();
                     return;
                 }
                 _ => return,
             };
-            *answer = if queued { "asked" } else { "not asked" }.to_owned();
+            seen.answer = if queued { "asked" } else { "not asked" }.to_owned();
         }
 
-        fn view(answer: &String) -> Element {
-            let output = Node::new("output").unwrap().attr("id", "answer").unwrap().child(Element::text(answer)).unwrap();
-            let root = ["push", "key", "told"].iter().fold(Node::new("div").unwrap(), |root, channel| root.attr(&format!("data-on-{channel}"), channel).unwrap());
-            let children = ["subscribe", "unsubscribe", "current"].map(button).into_iter().chain([Element::node(output)]);
+        fn view(seen: &Seen) -> Element {
+            let output = Node::new("output").unwrap().attr("id", "answer").unwrap().child(Element::text(&seen.answer)).unwrap();
+            let root = ["ready", "push", "key", "told"].iter().fold(Node::new("div").unwrap(), |root, channel| root.attr(&format!("data-on-{channel}"), channel).unwrap());
+            let children = [("subscribe", seen.key.is_some()), ("unsubscribe", true), ("current", true)].map(|(name, works)| button(name, works)).into_iter().chain([Element::node(output)]);
             Element::node(root.with_children(children).unwrap())
         }
 
@@ -86,7 +125,7 @@ mod page {
 #[cfg(target_arch = "wasm32")]
 #[unsafe(no_mangle)]
 pub extern "C" fn ui_start() -> usize {
-    ui_web::start::<page::News>("none".to_owned())
+    ui_web::start::<page::News>(page::Seen::new())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -162,7 +201,8 @@ mod site {
         let boot = "import {mount} from '/ui.js';
 await navigator.serviceWorker?.register('/sw.js');
 const {instance} = await WebAssembly.instantiateStreaming(fetch('/page.wasm'));
-mount(document.querySelector('main'), instance.exports);";
+mount(document.querySelector('main'), instance.exports);
+document.querySelector('main').firstElementChild.dispatchEvent(new CustomEvent('ready'));";
         let index = "<!doctype html><title>News</title><main></main><script type=module src=/boot.js></script>";
         let files = [("index.html", index.into()), ("boot.js", boot.into()), ("ui.js", ui_web::UI.into()), ("page.wasm", std::fs::read(wasm).unwrap())];
         for (name, bytes) in &files {

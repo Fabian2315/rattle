@@ -54,8 +54,9 @@ impl Catalog {
             for key in keys.iter().filter(|key| counted(key).is_none()) {
                 need(key, None);
             }
+            let forms = forms(locale);
             for base in &plurals {
-                for form in forms(locale) {
+                for form in &forms {
                     need(&format!("{base}.{}", form.name()), Some(&other(base)));
                 }
             }

@@ -6,6 +6,7 @@
 //! Puts a component into a project: its files under `components/`, and a
 //! `mod.rt` beside them when there is none.
 
+use crate::publish::code;
 use crate::registry::Registry;
 use crate::{at, Refused};
 use std::fs;
@@ -105,7 +106,7 @@ pub fn install(registry: &Registry, name: &str, project: &Path, existing: Existi
         }
         Some(text) => {
             let text = String::from_utf8_lossy(&text).into_owned();
-            let there: Vec<String> = text.lines().map(declaration).collect();
+            let there: Vec<String> = code(&text).lines().map(declaration).collect();
             // `mod x;` counts, however public the project made it.
             declare.retain(|line| {
                 let line = line.trim_start_matches("pub ");
@@ -117,10 +118,9 @@ pub fn install(registry: &Registry, name: &str, project: &Path, existing: Existi
     Ok(Installed { files, declare, crates: component.crates.clone() })
 }
 
-/// A line without the comment behind it, and with one space wherever it has some.
+/// A line with one space wherever it has some.
 fn declaration(line: &str) -> String {
-    let code = line.split("//").next().unwrap_or("");
-    code.split_whitespace().collect::<Vec<&str>>().join(" ").replace(" ;", ";")
+    line.split_whitespace().collect::<Vec<&str>>().join(" ").replace(" ;", ";")
 }
 
 /// The bytes at `path` under `folder`, or `None` where nothing is. A link on

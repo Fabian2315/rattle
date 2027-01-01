@@ -72,7 +72,7 @@ const found = await navigator.serviceWorker.getRegistration();
 if (!found) return \"no worker\";
 ";
 
-/// What stands before the code of a snippet that changes the subscription, with `LEAVE` behind it: the page's
+/// What stands before the code of a snippet that changes or reads the subscription, with `LEAVE` behind it: the page's
 /// snippets of this kind take turns, whatever channel they answer on.
 const ENTER: &str = "const turns = globalThis[Symbol.for(\"ui-web.push\")] ??= {last: null};
 const before = turns.last;
@@ -139,9 +139,14 @@ pub fn unsubscribe(channel: &str) -> Result<(), ScriptError> {
     run(channel, &unsubscribe_snippet())
 }
 
+/// The snippet `current` sends. It takes its turn too, or it could say that nothing holds while the person is asked.
+pub(crate) fn current_snippet() -> String {
+    format!("{ENTER}{FIND}{CURRENT}{LEAVE}")
+}
+
 /// Tells what holds now, and asks nobody: `Subscribed`, `Unsubscribed(None)`, or `Denied` once the person took the
-/// permission back. Call it in the first event of each visit (in `ui_start` it is `ScriptError::NoPage`), and send what
+/// permission back. If a `subscribe` or an `unsubscribe` is not done yet, this waits for it. Call it in the first event of each visit (in `ui_start` it is `ScriptError::NoPage`), and send what
 /// is `Subscribed` to the server again: a browser may change the address by itself.
 pub fn current(channel: &str) -> Result<(), ScriptError> {
-    run(channel, &format!("{FIND}{CURRENT}"))
+    run(channel, &current_snippet())
 }
