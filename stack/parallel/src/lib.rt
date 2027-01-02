@@ -28,7 +28,7 @@ impl Parallel {
     }
 
     /// Build a lazy iterator over a borrowed slice. Work starts at `Iter::collect`.
-    pub fn iter<'a, T>(&self, items: &'a [T]) -> Iter<'a, T, &'a T, impl Fn(&'a T) -> Option<&'a T> + Sync> {
+    pub fn iter<'a, T>(&self, items: &'a [T]) -> Iter<'a, T, &'a T, impl Fn(&'a T) -> Option<&'a T> + Sync + use<'a, T>> {
         Iter { plan: *self, items, apply: Some, output: PhantomData }
     }
 
