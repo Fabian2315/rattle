@@ -721,7 +721,7 @@ impl Survey {
         }
     }
 
-    /// Stores `origin` for `local` at the current telling, so later origin lookups see where its value came from.
+    /// Stores `origin` for `local` at the current telling; later lookups may return `Other` for a constant when that telling is stale (for example inside a loop).
     fn set(&mut self, local: Local, origin: Origin)
         requires { local < length self.old.origins }
         ensures { length self.new.origins ≡ length self.old.origins }
