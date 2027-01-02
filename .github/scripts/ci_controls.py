@@ -561,6 +561,8 @@ CONTROLS = [
     (ANTT, "needs: [changes, antt, stack, stack-rattle, repo]", "needs: [changes, antt, stack-rattle, repo]",
      "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
     # --before-ci leaves out a step that no job of CI runs.
+    (CHECK, 'script("no_secrets.py", base, "HEAD"))', 'script("no_secrets.py", base, "HEAD"), job="repo")',
+     "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
     (CHECK, '"--all", "--check"], "antt", cargo)', '"--all", "--check"], "antt", cargo, job="antt")',
      "test_check.SameAsCi", "test_ci_runs_what_check_runs"),
     # --before-ci also skips the merge with main, which CI needs before it can start.
