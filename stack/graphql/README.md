@@ -74,6 +74,39 @@ that is present cannot be empty. This parser does not resolve a target, check
 for duplicates, or merge additions into a schema. Use the original
 `parse_schema` entry point to require definitions only.
 
+## Indexing schema definitions
+
+Use `graphql::schema_index::SchemaIndex::new(&doc)` after `parse_schema`
+to check names and type references in a definition-only document. Look up
+declared types, declared directives, and the root object of an operation
+without copying or changing the syntax tree.
+
+```rust
+use graphql::{parse_schema, OperationKind};
+use graphql::schema_index::{NamedTypeKind, SchemaIndex};
+
+let doc = parse_schema("type Query { book(id: ID!): Book } type Book { title: String }")?;
+let index = SchemaIndex::new(&doc)?;
+assert_eq!(index.root(OperationKind::Query).map(|root| root.name), Some("Query"));
+assert_eq!(index.type_kind("Book"), Some(NamedTypeKind::Object));
+assert_eq!(index.type_kind("ID"), Some(NamedTypeKind::Scalar));
+```
+
+The index resolves forward references and recognizes the five built-in
+scalars. It checks unique type and directive names and unique names within
+each field, argument, enum, union member, or interface list. It refuses
+reserved declaration names and missing bodies on non-scalar types. Every
+root must be a different object, and the query root is required. Without
+an explicit schema definition, it looks for `Query`, `Mutation`, and
+`Subscription` by name. Outputs must refer to output kinds, inputs to
+input kinds, union members to objects, and implemented interfaces to
+interfaces. Errors identify the offending name and its context rather
+than a source offset.
+
+This is not full schema validation. It does not combine extensions, check
+interface contracts or input-object cycles, check directive applications
+or default values, or provide introspection.
+
 ## Limits and scope
 
 One document may contain at most 256 KiB and 16,384 significant tokens.
@@ -83,8 +116,8 @@ Fragment references are not expanded. This is a syntactic bound, not a limit
 on the depth or cost of running an operation.
 
 These parsers are part of [#2330](https://github.com/openrattleorg/rattle/issues/2330).
-They do not validate a query against a schema, resolve names or fragments,
-select an operation, coerce variables, run a resolver, or serve HTTP/JSON. For example, a cyclic fragment reference can
+The crate does not validate an executable document against a schema, resolve
+fragments, select an operation, coerce variables, run a resolver, or serve HTTP/JSON. For example, a cyclic fragment reference can
 be parsed; a later validation step must reject it. This crate has tests,
 not proofs.
 

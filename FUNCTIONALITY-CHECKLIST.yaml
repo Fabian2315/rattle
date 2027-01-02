@@ -5055,9 +5055,9 @@ rows:
     rust: "async-graphql, juniper"
     openrattle: "No"
     issue: 2330
-    reason: "stack/graphql parses executable documents and type-system definitions. It does not validate schemas or queries, run resolvers, or serve HTTP."
-    done_steps: [executable document syntax, type-system definition syntax]
-    open_steps: [type-system extensions, schema and query validation, variable coercion and resolver execution, HTTP and JSON integration]
+    reason: "stack/graphql parses executable documents, type-system definitions and extensions, and checks names, roots and referenced type kinds in a definition-only schema. Extension application, remaining schema checks, query validation, execution and HTTP are not implemented."
+    done_steps: [executable document syntax, type-system definition and extension syntax, schema name indexing, root and type-reference checks]
+    open_steps: [extension application, remaining schema and query validation, variable coercion and resolver execution, HTTP and JSON integration]
   - id: lib-xml
     area: library
     feature: "Reading and writing XML"

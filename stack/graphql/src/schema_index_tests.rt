@@ -1,0 +1,219 @@
+// Copyright 2027 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+use crate::schema::{SchemaDefinition, TypeKind};
+use crate::schema_index::{NamedTypeKind, SchemaIndex, SchemaIndexError, SchemaLocation, TypeUse};
+use crate::{OperationKind, parse_schema};
+
+/// Parses valid syntax and returns the schema error expected by a fixture.
+fn index_error(source: &str) -> SchemaIndexError<'_> {
+    let doc = parse_schema(source).unwrap();
+    SchemaIndex::new(&doc).unwrap_err()
+}
+
+#[test]
+fn schema_index_resolves_forward_names_and_keeps_original_definitions() {
+    use NamedTypeKind::*;
+    let doc = parse_schema(r#"
+        type Query {
+            node(id: ID!): Node
+            finds(filter: [Filter!]!): [Result!]!
+            order: Order
+            distance: Length
+            count: Int
+            name: String
+            usable: Boolean
+            fraction: Float
+        }
+        "A named record" type Article implements Node { id: ID! }
+        type Film { id: ID! }
+        union Result = Article | Film
+        interface Node { id: ID! }
+        input Filter { order: Order count: Int range: Filter }
+        enum Order { NEWEST OLDEST }
+        scalar Length
+        directive @Length(filter: Filter, unit: String) on FIELD_DEFINITION
+    "#).unwrap();
+    let index = SchemaIndex::new(&doc).unwrap();
+    let SchemaDefinition::Type(query) = &doc.definitions[0] else { panic!("query declaration"); };
+    assert_eq!(index.root(OperationKind::Query), Some(query));
+    assert_eq!(index.type_definition("Query"), Some(query));
+    assert_eq!(index.type_definition("Article").unwrap().description.as_deref(), Some("A named record"));
+    assert_eq!(index.directive_definition("Length").unwrap().arguments[0].name, "filter");
+    assert_eq!(index.directive_definition("Filter"), None);
+    assert_eq!(index.root(OperationKind::Mutation), None);
+    assert_eq!(index.root(OperationKind::Subscription), None);
+
+    for (name, kind) in [("Query", Object), ("Node", Interface), ("Filter", InputObject),
+        ("Result", Union), ("Order", Enum), ("Length", Scalar)]
+    {
+        assert_eq!(index.type_kind(name), Some(kind));
+    }
+    for builtin in ["Int", "Float", "String", "Boolean", "ID"] {
+        assert_eq!(index.type_kind(builtin), Some(Scalar));
+        assert_eq!(index.type_definition(builtin), None);
+    }
+    assert_eq!(index.type_kind("int"), None);
+    assert_eq!(index.type_kind("Missing"), None);
+}
+
+#[test]
+fn explicit_schema_maps_only_listed_operations_and_uses_distinct_roots() {
+    let doc = parse_schema(r#"
+        type Query { unused: Boolean }
+        type Mutation { unused: Boolean }
+        schema { subscription: Watch query: Read }
+        type Read { latest: String }
+        type Watch { update: String }
+    "#).unwrap();
+    let index = SchemaIndex::new(&doc).unwrap();
+    assert_eq!(index.root(OperationKind::Query).unwrap().name, "Read");
+    assert_eq!(index.root(OperationKind::Mutation), None);
+    assert_eq!(index.root(OperationKind::Subscription).unwrap().name, "Watch");
+
+    let doc = parse_schema("type Query { q: Int } type Mutation { m: Int } type Subscription { s: Int }").unwrap();
+    let index = SchemaIndex::new(&doc).unwrap();
+    assert_eq!(index.root(OperationKind::Query).unwrap().name, "Query");
+    assert_eq!(index.root(OperationKind::Mutation).unwrap().name, "Mutation");
+    assert_eq!(index.root(OperationKind::Subscription).unwrap().name, "Subscription");
+}
+
+#[test]
+fn schema_index_rejects_missing_unknown_nonobject_duplicate_and_shared_roots() {
+    use SchemaIndexError::*;
+    let at = SchemaLocation::Schema;
+    for source in ["scalar X", "schema { mutation: Write } type Write { m: Int } type Query { q: Int }"] {
+        assert_eq!(index_error(source), MissingQueryRoot, "{source}");
+    }
+    assert_eq!(index_error("schema { query: Missing } type Query { q: Int }"), UnknownType { at, name: "Missing" });
+    assert_eq!(index_error("schema { query: Int }"), WrongTypeKind {
+        at, name: "Int", expected: TypeUse::Object, actual: NamedTypeKind::Scalar,
+    });
+    assert_eq!(index_error("type Query { q: Int } input Mutation { m: Int }"), WrongTypeKind {
+        at, name: "Mutation", expected: TypeUse::Object, actual: NamedTypeKind::InputObject,
+    });
+    assert_eq!(index_error("schema { query: A query: B } type A { a: Int } type B { b: Int }"), DuplicateRoot("query"));
+    assert_eq!(index_error("schema { query: A mutation: A } type A { a: Int }"), SharedRootType("A"));
+    assert_eq!(index_error("schema { query: A } schema { query: A } type A { a: Int }"), DuplicateSchema);
+}
+
+#[test]
+fn schema_index_rejects_duplicate_and_reserved_declaration_names() {
+    use SchemaIndexError::*;
+    assert_eq!(index_error("type Query { q: Int } scalar Query"), DuplicateType("Query"));
+    assert_eq!(index_error("type Query { q: Int } directive @d on FIELD directive @d on QUERY"), DuplicateDirective("d"));
+    for builtin in ["Int", "Float", "String", "Boolean", "ID"] {
+        let source = format!("type Query {{ q: Int }} scalar {builtin}");
+        assert_eq!(index_error(&source), ReservedName { at: SchemaLocation::Type(builtin), name: builtin });
+    }
+    assert_eq!(index_error("type Query { q: Int } scalar __Custom"), ReservedName {
+        at: SchemaLocation::Type("__Custom"), name: "__Custom",
+    });
+    assert_eq!(index_error("type Query { q: Int } directive @__d on FIELD"), ReservedName {
+        at: SchemaLocation::Directive("__d"), name: "__d",
+    });
+    let doc = parse_schema("type Query { _field: _Custom } scalar _Custom scalar query").unwrap();
+    assert!(SchemaIndex::new(&doc).is_ok());
+}
+
+#[test]
+fn schema_index_checks_duplicates_in_each_member_scope() {
+    use SchemaIndexError::DuplicateMember;
+    use SchemaLocation::{Directive, Field, Type};
+    for (source, at, name) in [
+        ("type Query { q: Int q: String }", Type("Query"), "q"),
+        ("type Query { q(id: ID id: Int): Int }", Field { parent: "Query", field: "q" }, "id"),
+        ("type Query { q: Int } input Search { term: String term: Int }", Type("Search"), "term"),
+        ("type Query { q: Int } enum Choice { YES NO YES }", Type("Choice"), "YES"),
+        ("type Query { q: Int } union Result = Query | Query", Type("Result"), "Query"),
+        ("type Query implements I & I { q: Int } interface I { q: Int }", Type("Query"), "I"),
+        ("type Query { q: Int } interface I { q: Int q: String }", Type("I"), "q"),
+        ("type Query { q: Int } directive @d(n: Int n: Float) on FIELD", Directive("d"), "n"),
+    ] {
+        assert_eq!(index_error(source), DuplicateMember { at, name }, "{source}");
+    }
+    // A name in one field's arguments or one type's fields does not consume
+    // the same name elsewhere.
+    let doc = parse_schema("type Query { a(n: Int): Int b(n: Int): Int } type Other { a(n: Int): Int }").unwrap();
+    assert!(SchemaIndex::new(&doc).is_ok());
+}
+
+#[test]
+fn schema_index_rejects_reserved_members_and_missing_type_bodies() {
+    use SchemaIndexError::{EmptyType, ReservedName};
+    use SchemaLocation::{Directive, Field, Type};
+    for (source, at, name) in [
+        ("type Query { __f: Int }", Type("Query"), "__f"),
+        ("type Query { f(__a: Int): Int }", Field { parent: "Query", field: "f" }, "__a"),
+        ("type Query { f: Int } input Search { __a: Int }", Type("Search"), "__a"),
+        ("type Query { f: Int } enum Search { __A }", Type("Search"), "__A"),
+        ("type Query { f: Int } directive @d(__a: Int) on FIELD", Directive("d"), "__a"),
+    ] {
+        assert_eq!(index_error(source), ReservedName { at, name }, "{source}");
+    }
+    for kind in ["type", "interface", "input", "enum", "union"] {
+        let source = format!("type Query {{ f: Int }} {kind} Empty");
+        assert_eq!(index_error(&source), EmptyType("Empty"), "{source}");
+    }
+}
+
+#[test]
+fn schema_index_checks_wrapped_input_and_output_types_and_directive_arguments() {
+    use NamedTypeKind::{InputObject, Interface, Object, Union};
+    use SchemaIndexError::{UnknownType, WrongTypeKind};
+    use SchemaLocation::{Directive, Field, Type};
+    let field = Field { parent: "Query", field: "f" };
+    assert_eq!(index_error("type Query { f: [[Missing!]!]! }"), UnknownType { at: field, name: "Missing" });
+    assert_eq!(index_error("type Query { f(x: [Missing]): String }"), UnknownType { at: field, name: "Missing" });
+    assert_eq!(index_error("type Query { f: [Filter!]! } input Filter { x: Int }"), WrongTypeKind {
+        at: field, name: "Filter", expected: TypeUse::Output, actual: InputObject,
+    });
+    for (source, at, name, actual) in [
+        ("type Query { f(x: [[Query!]!]!): String }", field, "Query", Object),
+        ("type Query { f(x: I): String } interface I { i: Int }", field, "I", Interface),
+        ("type Query { f(x: U): String } union U = Query", field, "U", Union),
+        ("type Query { f: String } directive @d(x: [Query]) on FIELD", Directive("d"), "Query", Object),
+        ("type Query { f: String } input I { x: [Query] }", Type("I"), "Query", Object),
+    ] {
+        assert_eq!(index_error(source), WrongTypeKind {
+            at, name, expected: TypeUse::Input, actual,
+        }, "{source}");
+    }
+}
+
+#[test]
+fn schema_index_checks_interfaces_and_union_member_kinds() {
+    use NamedTypeKind::{Interface, Object, Scalar};
+    use SchemaIndexError::{UnknownType, WrongTypeKind};
+    use SchemaLocation::Type;
+    assert_eq!(index_error("type Query implements Missing { f: Int }"), UnknownType { at: Type("Query"), name: "Missing" });
+    assert_eq!(index_error("type Query { f: Int } union U = Query | Missing"), UnknownType { at: Type("U"), name: "Missing" });
+    for (source, parent, name, expected, actual) in [
+        ("type Query implements String { f: Int }", "Query", "String", TypeUse::Interface, Scalar),
+        ("type Query { f: Int } interface I implements Query { f: Int }", "I", "Query", TypeUse::Interface, Object),
+        ("type Query { f: Int } union U = Query | Int", "U", "Int", TypeUse::Object, Scalar),
+        ("type Query { f: Int } union U = I interface I { f: Int }", "U", "I", TypeUse::Object, Interface),
+    ] {
+        assert_eq!(index_error(source), WrongTypeKind {
+            at: Type(parent), name, expected, actual,
+        }, "{source}");
+    }
+}
+
+#[test]
+fn schema_index_checks_the_last_field_of_a_large_document() {
+    let mut source = String::from("type Query {");
+    for i in 0..5_000 {
+        source.push_str(&format!(" field{i}: Int"));
+    }
+    let valid = format!("{source} }}");
+    let doc = parse_schema(&valid).unwrap();
+    let index = SchemaIndex::new(&doc).unwrap();
+    let TypeKind::Object { fields, .. } = &index.root(OperationKind::Query).unwrap().kind else { panic!("query"); };
+    assert_eq!(fields.len(), 5_000);
+    assert_eq!(fields[4_999].name, "field4999");
+    let invalid = format!("{source} field3500: Int }}");
+    assert_eq!(index_error(&invalid), SchemaIndexError::DuplicateMember {
+        at: SchemaLocation::Type("Query"), name: "field3500",
+    });
+}

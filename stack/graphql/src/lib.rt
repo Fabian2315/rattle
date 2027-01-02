@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 #![dialect(Rust)]
 
-//! Syntax trees for GraphQL executable and type-system documents, without I/O.
+//! Syntax trees and schema indexing for GraphQL documents, without I/O.
 
 mod lexer;
 mod parser;
 pub mod schema;
+pub mod schema_index;
+#[cfg(test)]
+mod schema_index_tests;
 #[cfg(test)]
 mod schema_tests;
 #[cfg(test)]

@@ -1,0 +1,355 @@
+// Copyright 2027 Open Rattle contributors
+// SPDX-License-Identifier: Apache-2.0
+
+//! A checked name index for definition-only GraphQL schema documents.
+//!
+//! Indexing checks declarations, roots and the kinds of referenced types. It
+//! does not apply extensions, enforce interface contracts, detect input cycles,
+//! or check directive applications or constant values.
+
+use crate::schema::{DirectiveDefinition, FieldDefinition, InputDefinition, RootOperation, SchemaDefinition,
+    SchemaDocument, TypeDefinition, TypeKind};
+use crate::{OperationKind, Type};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+/// The kind of a named type. List and non-null wrappers do not change this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamedTypeKind {
+    Scalar,
+    Object,
+    Interface,
+    Union,
+    Enum,
+    InputObject,
+}
+
+/// The kind or group of kinds permitted by a type reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TypeUse {
+    Input,
+    Output,
+    Object,
+    Interface,
+}
+
+/// The part of a schema being checked. The syntax tree retains names but not
+/// source offsets for definitions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SchemaLocation<'a> {
+    Schema,
+    Type(&'a str),
+    Field { parent: &'a str, field: &'a str },
+    Directive(&'a str),
+}
+
+impl fmt::Display for SchemaLocation<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Schema => write!(out, "schema"),
+            Self::Type(name) => write!(out, "type {name}"),
+            Self::Field { parent, field } => write!(out, "field {parent}.{field}"),
+            Self::Directive(name) => write!(out, "directive @{name}"),
+        }
+    }
+}
+
+/// The first error found while indexing the declarations, roots and type
+/// references in a definition-only document.
+#[derive(Debug, PartialEq, Eq)]
+pub enum SchemaIndexError<'a> {
+    DuplicateSchema,
+    DuplicateType(&'a str),
+    DuplicateDirective(&'a str),
+    ReservedName { at: SchemaLocation<'a>, name: &'a str },
+    EmptyType(&'a str),
+    DuplicateMember { at: SchemaLocation<'a>, name: &'a str },
+    DuplicateRoot(&'static str),
+    MissingQueryRoot,
+    SharedRootType(&'a str),
+    UnknownType { at: SchemaLocation<'a>, name: &'a str },
+    WrongTypeKind {
+        at: SchemaLocation<'a>,
+        name: &'a str,
+        expected: TypeUse,
+        actual: NamedTypeKind,
+    },
+}
+
+impl fmt::Display for SchemaIndexError<'_> {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::DuplicateSchema => write!(out, "more than one schema definition"),
+            Self::DuplicateType(name) => write!(out, "type {name} is defined more than once"),
+            Self::DuplicateDirective(name) => write!(out, "directive @{name} is defined more than once"),
+            Self::ReservedName { at, name } => write!(out, "{at}: {name} is a reserved name"),
+            Self::EmptyType(name) => write!(out, "type {name} must have at least one member"),
+            Self::DuplicateMember { at, name } => write!(out, "{at}: {name} occurs more than once"),
+            Self::DuplicateRoot(operation) => write!(out, "schema: more than one {operation} root"),
+            Self::MissingQueryRoot => write!(out, "schema: missing query root"),
+            Self::SharedRootType(name) => write!(out, "schema: more than one root uses type {name}"),
+            Self::UnknownType { at, name } => write!(out, "{at}: unknown type {name}"),
+            Self::WrongTypeKind { at, name, expected, actual } => {
+                write!(out, "{at}: {name} has kind {actual:?}, expected {expected:?}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SchemaIndexError<'_> {}
+
+/// An index over a parsed definition-only document. Definitions are borrowed
+/// unchanged; building the index does not rewrite the document or reorder it.
+#[derive(Debug)]
+pub struct SchemaIndex<'doc, 'a> {
+    types: BTreeMap<&'a str, &'doc TypeDefinition<'a>>,
+    directives: BTreeMap<&'a str, &'doc DirectiveDefinition<'a>>,
+    roots: [Option<&'a str>; 3],
+}
+
+impl<'doc, 'a> SchemaIndex<'doc, 'a> {
+    /// Indexes the definitions and checks unique names, root mappings and the
+    /// kind of every named type reference. Returns the first error; this is
+    /// not a complete GraphQL schema validator.
+    pub fn new(document: &'doc SchemaDocument<'a>) -> Result<Self, SchemaIndexError<'a>> {
+        let mut index = Self {
+            types: BTreeMap::new(),
+            directives: BTreeMap::new(),
+            roots: [None, None, None],
+        };
+        let mut operations = None;
+        for definition in &document.definitions {
+            match definition {
+                SchemaDefinition::Schema { operations: roots, .. } => {
+                    if operations.replace(roots).is_some() {
+                        return Err(SchemaIndexError::DuplicateSchema);
+                    }
+                }
+                SchemaDefinition::Type(ty) => {
+                    let at = SchemaLocation::Type(ty.name);
+                    check_name(at, ty.name)?;
+                    if builtin_scalar(ty.name) {
+                        return Err(SchemaIndexError::ReservedName { at, name: ty.name });
+                    }
+                    if index.types.insert(ty.name, ty).is_some() {
+                        return Err(SchemaIndexError::DuplicateType(ty.name));
+                    }
+                }
+                SchemaDefinition::Directive(directive) => {
+                    check_name(SchemaLocation::Directive(directive.name), directive.name)?;
+                    if index.directives.insert(directive.name, directive).is_some() {
+                        return Err(SchemaIndexError::DuplicateDirective(directive.name));
+                    }
+                }
+            }
+        }
+
+        // Every declaration has been indexed, so references may point forward.
+        index.check_roots(operations.map(Vec::as_slice))?;
+        for definition in &document.definitions {
+            match definition {
+                SchemaDefinition::Schema { .. } => {}
+                SchemaDefinition::Type(ty) => index.check_definition(ty)?,
+                SchemaDefinition::Directive(directive) => {
+                    index.check_inputs(SchemaLocation::Directive(directive.name), &directive.arguments)?;
+                }
+            }
+        }
+        Ok(index)
+    }
+
+    /// Returns an explicitly declared type, not a built-in scalar.
+    pub fn type_definition(&self, name: &str) -> Option<&'doc TypeDefinition<'a>> {
+        self.types.get(name).copied()
+    }
+
+    /// Returns the kind of an explicitly declared type or a built-in scalar.
+    pub fn type_kind(&self, name: &str) -> Option<NamedTypeKind> {
+        if builtin_scalar(name) {
+            return Some(NamedTypeKind::Scalar);
+        }
+        let ty = self.type_definition(name)?;
+        Some(match &ty.kind {
+            TypeKind::Scalar => NamedTypeKind::Scalar,
+            TypeKind::Object { .. } => NamedTypeKind::Object,
+            TypeKind::Interface { .. } => NamedTypeKind::Interface,
+            TypeKind::Union(_) => NamedTypeKind::Union,
+            TypeKind::Enum(_) => NamedTypeKind::Enum,
+            TypeKind::InputObject(_) => NamedTypeKind::InputObject,
+        })
+    }
+
+    /// Returns a directive declared in the document.
+    pub fn directive_definition(&self, name: &str) -> Option<&'doc DirectiveDefinition<'a>> {
+        self.directives.get(name).copied()
+    }
+
+    /// Returns the root object for the operation, if that operation is supported.
+    pub fn root(&self, kind: OperationKind) -> Option<&'doc TypeDefinition<'a>> {
+        self.type_definition(self.roots[root_slot(&kind)]?)
+    }
+
+    /// Uses explicit mappings when provided, or the default names otherwise.
+    fn check_roots(&mut self, operations: Option<&[RootOperation<'a>]>) -> Result<(), SchemaIndexError<'a>> {
+        if let Some(operations) = operations {
+            for root in operations {
+                self.add_root(root_slot(&root.kind), root.name)?;
+            }
+        } else {
+            for (slot, &(_, name)) in ROOT_NAMES.iter().enumerate() {
+                if self.type_definition(name).is_some() {
+                    self.add_root(slot, name)?;
+                }
+            }
+        }
+        if self.roots[0].is_none() {
+            return Err(SchemaIndexError::MissingQueryRoot);
+        }
+        Ok(())
+    }
+
+    /// Records one root, which must be a distinct object type.
+    fn add_root(&mut self, slot: usize, name: &'a str) -> Result<(), SchemaIndexError<'a>> {
+        if self.roots[slot].is_some() {
+            return Err(SchemaIndexError::DuplicateRoot(ROOT_NAMES[slot].0));
+        }
+        self.check_reference(SchemaLocation::Schema, name, TypeUse::Object)?;
+        if self.roots.contains(&Some(name)) {
+            return Err(SchemaIndexError::SharedRootType(name));
+        }
+        self.roots[slot] = Some(name);
+        Ok(())
+    }
+
+    /// Checks member names and top-level references without following cycles.
+    fn check_definition(&self, ty: &TypeDefinition<'a>) -> Result<(), SchemaIndexError<'a>> {
+        let at = SchemaLocation::Type(ty.name);
+        match &ty.kind {
+            TypeKind::Scalar => {}
+            TypeKind::Object { interfaces, fields } | TypeKind::Interface { interfaces, fields } => {
+                check_nonempty(ty.name, fields.len())?;
+                self.check_members(at, interfaces, TypeUse::Interface)?;
+                self.check_fields(ty.name, fields)?;
+            }
+            TypeKind::Union(members) => {
+                check_nonempty(ty.name, members.len())?;
+                self.check_members(at, members, TypeUse::Object)?;
+            }
+            TypeKind::Enum(values) => {
+                check_nonempty(ty.name, values.len())?;
+                let mut seen = BTreeSet::new();
+                for value in values {
+                    check_name(at, value.name)?;
+                    check_unique(&mut seen, at, value.name)?;
+                }
+            }
+            TypeKind::InputObject(fields) => {
+                check_nonempty(ty.name, fields.len())?;
+                self.check_inputs(at, fields)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks one list of union members or implemented interfaces.
+    fn check_members(&self, at: SchemaLocation<'a>, members: &[&'a str], usage: TypeUse) -> Result<(), SchemaIndexError<'a>> {
+        let mut seen = BTreeSet::new();
+        for &name in members {
+            check_unique(&mut seen, at, name)?;
+            self.check_reference(at, name, usage)?;
+        }
+        Ok(())
+    }
+
+    /// Checks the fields and their argument lists for one object or interface.
+    fn check_fields(&self, parent: &'a str, fields: &[FieldDefinition<'a>]) -> Result<(), SchemaIndexError<'a>> {
+        let at = SchemaLocation::Type(parent);
+        let mut seen = BTreeSet::new();
+        for field in fields {
+            check_name(at, field.name)?;
+            check_unique(&mut seen, at, field.name)?;
+            let at = SchemaLocation::Field { parent, field: field.name };
+            self.check_type(at, &field.ty, TypeUse::Output)?;
+            self.check_inputs(at, &field.arguments)?;
+        }
+        Ok(())
+    }
+
+    /// Checks a list of input fields or arguments in its own name scope.
+    fn check_inputs(&self, at: SchemaLocation<'a>, inputs: &[InputDefinition<'a>]) -> Result<(), SchemaIndexError<'a>> {
+        let mut seen = BTreeSet::new();
+        for input in inputs {
+            check_name(at, input.name)?;
+            check_unique(&mut seen, at, input.name)?;
+            self.check_type(at, &input.ty, TypeUse::Input)?;
+        }
+        Ok(())
+    }
+
+    /// Finds the named type beneath the list wrappers and checks its kind.
+    fn check_type(&self, at: SchemaLocation<'a>, mut ty: &Type<'a>, usage: TypeUse) -> Result<(), SchemaIndexError<'a>> {
+        // The list wrapper preserves the input/output category of its item.
+        loop {
+            match ty {
+                Type::Named { name, .. } => return self.check_reference(at, name, usage),
+                Type::List { item, .. } => ty = item,
+            }
+        }
+    }
+
+    /// Resolves a referenced name and checks that its kind is permitted.
+    fn check_reference(&self, at: SchemaLocation<'a>, name: &'a str, usage: TypeUse) -> Result<(), SchemaIndexError<'a>> {
+        use NamedTypeKind::*;
+        let actual = self.type_kind(name).ok_or(SchemaIndexError::UnknownType { at, name })?;
+        let allowed = match usage {
+            TypeUse::Input => matches!(actual, Scalar | Enum | InputObject),
+            TypeUse::Output => matches!(actual, Scalar | Enum | Object | Interface | Union),
+            TypeUse::Object => actual == Object,
+            TypeUse::Interface => actual == Interface,
+        };
+        if !allowed {
+            return Err(SchemaIndexError::WrongTypeKind { at, name, expected: usage, actual });
+        }
+        Ok(())
+    }
+}
+
+const ROOT_NAMES: [(&str, &str); 3] = [("query", "Query"), ("mutation", "Mutation"), ("subscription", "Subscription")];
+
+/// Returns the slot for the operation in the root mapping.
+fn root_slot(kind: &OperationKind) -> usize {
+    match kind {
+        OperationKind::Query => 0,
+        OperationKind::Mutation => 1,
+        OperationKind::Subscription => 2,
+    }
+}
+
+/// Tests for one of the five built-in GraphQL scalar names.
+fn builtin_scalar(name: &str) -> bool {
+    matches!(name, "Int" | "Float" | "String" | "Boolean" | "ID")
+}
+
+/// Refuses schema names reserved for the introspection system.
+fn check_name<'a>(at: SchemaLocation<'a>, name: &'a str) -> Result<(), SchemaIndexError<'a>> {
+    if name.starts_with("__") {
+        return Err(SchemaIndexError::ReservedName { at, name });
+    }
+    Ok(())
+}
+
+/// Refuses a name already seen in the same list.
+fn check_unique<'a>(seen: &mut BTreeSet<&'a str>, at: SchemaLocation<'a>, name: &'a str) -> Result<(), SchemaIndexError<'a>> {
+    if !seen.insert(name) {
+        return Err(SchemaIndexError::DuplicateMember { at, name });
+    }
+    Ok(())
+}
+
+/// Refuses a type with no fields, values or members in this document.
+fn check_nonempty(name: &str, members: usize) -> Result<(), SchemaIndexError<'_>> {
+    if members == 0 {
+        return Err(SchemaIndexError::EmptyType(name));
+    }
+    Ok(())
+}
