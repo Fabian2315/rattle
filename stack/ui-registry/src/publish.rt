@@ -102,7 +102,13 @@ impl Source {
     fn read(source: &Path, root: &str, module: &Module) -> Result<Source, Refused> {
         let from = source.join(path(module));
         check_path(&path(module))?;
-        let text = relative(&without_tests(&text_of(&from)?), module.len());
+        let text = without_tests(&text_of(&from)?);
+        let scopes = Scopes::read(&code(&text));
+        if let Some(inner) = scopes.lost {
+            let from = from.display();
+            return Err(Refused(format!("{from} uses `crate::` inside of the module {inner:?}, which is written out in the file: move it out")));
+        }
+        let text = relative(&text, module.len());
         // A module without a dialect of its own has that of the one above, which the copy does not have around it.
         let text = match dialect(&text) {
             Some(_) => text,
@@ -134,9 +140,67 @@ impl Source {
                 }
             }
         }
-        let own: BTreeSet<&str> = code.lines().filter_map(declared).collect();
-        let crates = code.lines().filter_map(outside).filter(|name| !own.contains(name)).map(str::to_string).collect();
-        Ok(Source { text, needs, crates })
+        Ok(Source { text, needs, crates: scopes.crates })
+    }
+}
+
+/// What the modules written out in a file change about its paths.
+#[derive(Default)]
+struct Scopes {
+    /// The crates that `use` lines name, and not a module declared beside them.
+    crates: BTreeSet<String>,
+    /// A module written out in the file that has a path from `crate::`. The
+    /// copy's way up is that of the file, so there it would lead elsewhere.
+    lost: Option<String>,
+}
+
+/// One pair of braces, or the file around them all.
+#[derive(Default)]
+struct Block {
+    /// The name, if it is a module.
+    module: Option<String>,
+    declared: BTreeSet<String>,
+    used: BTreeSet<String>,
+}
+
+impl Scopes {
+    /// Reads the code of a file, without its comments and strings.
+    fn read(code: &str) -> Scopes {
+        let mut found = Scopes::default();
+        let mut around: Vec<Block> = Vec::new();
+        let mut here = Block::default();
+        let mut named = None;
+        for line in code.lines() {
+            if let Some(name) = declared(line) {
+                here.declared.insert(name.to_string());
+                named = Some(name.to_string());
+            }
+            here.used.extend(outside(line).map(str::to_string));
+            for (at, c) in line.char_indices() {
+                match c {
+                    '{' => {
+                        let inner = Block { module: named.take(), ..Block::default() };
+                        around.push(std::mem::replace(&mut here, inner));
+                    }
+                    '}' => {
+                        if let Some(outer) = around.pop() {
+                            let inner = std::mem::replace(&mut here, outer);
+                            let left = inner.used.difference(&inner.declared).cloned();
+                            // A function sees the modules declared around it, and a module only its own.
+                            if inner.module.is_some() { found.crates.extend(left) } else { here.used.extend(left) }
+                        }
+                    }
+                    ';' => named = None,
+                    'c' if line[at..].starts_with("crate::") && !line[..at].ends_with(is_name) => {
+                        let module = around.iter().chain([&here]).find_map(|block| block.module.clone());
+                        found.lost = found.lost.or(module);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        found.crates.extend(here.used.difference(&here.declared).cloned());
+        found
     }
 }
 

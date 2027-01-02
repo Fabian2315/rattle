@@ -165,11 +165,12 @@ pub(crate) fn is_module(word: &str) -> bool {
 }
 
 /// The words that the language keeps for itself, or may one day. An installed file is declared as `pub mod NAME;`.
-const KEYWORDS: [&str; 51] = [
+const KEYWORDS: [&str; 54] = [
     "abstract", "as", "async", "await", "become", "box", "break", "const", "continue", "crate", "do", "dyn", "else",
-    "enum", "extern", "false", "final", "fn", "for", "gen", "ghost", "if", "impl", "in", "let", "loop", "macro", "match",
-    "mod", "move", "mut", "override", "priv", "pub", "ref", "return", "self", "static", "struct", "super", "trait",
+    "ensures", "enum", "extern", "false", "final", "fn", "for", "gen", "ghost", "if", "impl", "in", "let", "loop", "macro", "match",
+    "mod", "move", "mut", "override", "priv", "pub", "ref", "requires", "return", "self", "static", "struct", "super", "trait",
     "true", "try", "type", "typeof", "unsafe", "unsized", "use", "virtual", "where", "while",
+    "yield",
 ];
 
 /// Refuses a path that is not modules joined by `/` and ended by `.rt`. Two

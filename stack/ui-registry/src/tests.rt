@@ -219,6 +219,35 @@ fn a_module_of_the_file_itself_is_no_crate() {
 }
 
 #[test]
+fn a_crate_is_told_from_a_module_of_its_name_by_where_both_are() {
+    let source = source("scopes");
+    // `json` is a module only inside of `inner`, and `xml` only outside of it. A function sees the module around it.
+    let more = "use json::parse as _;\nmod inner {\n    mod json {}\n    use xml::read as _;\n}\nmod xml {}\nfn reads() {\n    use xml::read as _;\n    use toml::parse as _;\n}\n";
+    fs::write(source.0.join("note.rt"), format!("{NOTE}{more}")).unwrap();
+    let (catalog, _) = read("small", &source.0).unwrap();
+    assert_eq!(catalog.component("note").unwrap().crates, ["datetime", "json", "toml", "ui", "xml"]);
+    let more = "mod xml {}\nfn reads() {\n    use xml::read as _;\n}\nmod inner {\n    mod json {}\n    use json::parse as _;\n}\n";
+    fs::write(source.0.join("note.rt"), format!("{NOTE}{more}")).unwrap();
+    let (catalog, _) = read("small", &source.0).unwrap();
+    assert_eq!(catalog.component("note").unwrap().crates, ["datetime", "ui"]);
+}
+
+#[test]
+fn a_path_from_the_root_in_a_module_written_out_is_refused() {
+    let source = source("inner");
+    for inner in ["mod inner {\n    use crate::words::hello as _;\n}\n", "pub mod inner { fn f() { crate::words::hello() } }\n", "mod inner\n{\n    fn f() {\n        crate::words::hello()\n    }\n}\n"] {
+        fs::write(source.0.join("card.rt"), format!("{CARD}{inner}")).unwrap();
+        let refused = read("small", &source.0).unwrap_err();
+        assert!(refused.0.contains("inside of the module \"inner\""), "{inner}: {refused}");
+    }
+    // After it, and in a function, the way up is that of the file.
+    fs::write(source.0.join("card.rt"), format!("{CARD}mod inner {{}}\nmod line;\nfn f() {{\n    crate::words::hello()\n}}\n")).unwrap();
+    fs::create_dir(source.0.join("card")).unwrap();
+    fs::write(source.0.join("card/line.rt"), "//! A line.\n").unwrap();
+    assert!(read("small", &source.0).unwrap().1["card.rt"].contains("    super::words::hello()\n"));
+}
+
+#[test]
 fn what_a_string_or_a_comment_says_stays_as_it_is() {
     let source = source("strings");
     let more = r##"
@@ -395,7 +424,7 @@ fn a_folder_is_held_to_its_checksums_and_its_size() {
 fn a_catalog_with_a_bad_path_or_name_is_refused() {
     for path in [
         "../card.rt", "/card.rt", "a/../card.rt", "a//card.rt", "./card.rt", "card.txt", "card", ".rt", "Card.rt",
-        "a\\card.rt", "c:card.rt", "mod.rt", "a/mod.rt", "lib.rt", "main.rt", "nul.rt", "com1.rt", "aux/card.rt", "type.rt", "async/card.rt", "ghost.rt", "card.rt\n.rt", "1card.rt", "card.rt/a.rt",
+        "a\\card.rt", "c:card.rt", "mod.rt", "a/mod.rt", "lib.rt", "main.rt", "nul.rt", "com1.rt", "aux/card.rt", "type.rt", "async/card.rt", "ghost.rt", "yield.rt", "ensures.rt", "requires/card.rt", "card.rt\n.rt", "1card.rt", "card.rt/a.rt",
     ] {
         assert!(check_path(path).is_err(), "{path:?}");
     }
