@@ -7,6 +7,7 @@
 
 use std::cmp::Ordering;
 use std::lang::rust::native::sync::Mutex;
+use std::marker::PhantomData;
 use std::ops::Range;
 use std::thread;
 
@@ -24,6 +25,11 @@ impl Parallel {
             return None;
         }
         Some(Parallel { workers, chunk_size })
+    }
+
+    /// Build a lazy iterator over a borrowed slice. Work starts at `Iter::collect`.
+    pub fn iter<'a, T>(&self, items: &'a [T]) -> Iter<'a, T, &'a T, impl Fn(&'a T) -> Option<&'a T> + Sync> {
+        Iter { plan: *self, items, apply: Some, output: PhantomData }
     }
 
     /// Apply `f` to the items and return the results in input order. Calls to `f` may overlap.
@@ -79,7 +85,7 @@ impl Parallel {
     }
 
     /// Run `work` on the chunks and collect its results in slice order.
-    fn collect<T: Sync, U: Send, F: Fn(&[T]) -> Vec<U> + Sync>(&self, items: &[T], work: &F) -> Vec<U> {
+    fn collect<'a, T: Sync, U: Send, F: Fn(&'a [T]) -> Vec<U> + Sync>(&self, items: &'a [T], work: &F) -> Vec<U> {
         self.collect_with(items, work, |part| part, |ordered| {
             let mut output = Vec::new();
             for part in ordered {
@@ -90,11 +96,11 @@ impl Parallel {
     }
 
     /// Combine the worker results in slice order. The single-worker case needs no join.
-    fn collect_with<T, U, R, F, S, G>(&self, items: &[T], work: &F, single: S, combine: G) -> R
+    fn collect_with<'a, T, U, R, F, S, G>(&self, items: &'a [T], work: &F, single: S, combine: G) -> R
     where
         T: Sync,
         U: Send,
-        F: Fn(&[T]) -> U + Sync,
+        F: Fn(&'a [T]) -> U + Sync,
         S: FnOnce(U) -> R,
         G: FnOnce(Vec<U>) -> R,
     {
@@ -140,6 +146,44 @@ impl Parallel {
             ordered.into_iter().map(|part| part.expect("each chunk was taken once")).collect()
         });
         combine(ordered)
+    }
+}
+
+/// A lazy map/filter pipeline over a borrowed slice from `Parallel::iter`.
+#[must_use = "a parallel iterator does no work until it is collected"]
+pub struct Iter<'a, T, U, F> {
+    plan: Parallel,
+    items: &'a [T],
+    apply: F,
+    output: PhantomData<fn() -> U>,
+}
+
+impl<'a, T, U, F: Fn(&'a T) -> Option<U> + Sync> Iter<'a, T, U, F> {
+    /// Apply `map` to each item kept by earlier adapters.
+    pub fn map<V, G: Fn(U) -> V + Sync>(self, map: G) -> Iter<'a, T, V, impl Fn(&'a T) -> Option<V> + Sync> {
+        let Iter { plan, items, apply, output: _ } = self;
+        Iter { plan, items, apply: move |item| apply(item).map(&map), output: PhantomData }
+    }
+
+    /// Keep each item that passes `keep` and all preceding filters.
+    pub fn filter<G: Fn(&U) -> bool + Sync>(self, keep: G) -> Iter<'a, T, U, impl Fn(&'a T) -> Option<U> + Sync> {
+        let Iter { plan, items, apply, output: _ } = self;
+        Iter { plan, items, apply: move |item| apply(item).filter(&keep), output: PhantomData }
+    }
+
+    /// Run the pipeline, returning the kept items in input order.
+    pub fn collect(self) -> Vec<U>
+    where
+        T: Sync,
+        U: Send,
+    {
+        let Iter { plan, items, apply, output: _ } = self;
+        plan.collect_with(
+            items,
+            &|chunk: &'a [T]| chunk.iter().filter_map(&apply).collect::<Vec<_>>(),
+            |part| part,
+            |parts| parts.into_iter().flatten().collect(),
+        )
     }
 }
 

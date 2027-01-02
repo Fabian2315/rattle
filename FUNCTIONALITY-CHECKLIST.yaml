@@ -5044,9 +5044,9 @@ rows:
     rust: "rayon"
     openrattle: "No"
     issue: 2328
-    reason: "stack/parallel has ordered map and filter, stable sorting and checked i64 sums over scoped workers. Lazy adapters and a persistent work-stealing pool are not here yet."
-    done_steps: [ordered map and filter, stable sorting, checked integer sums]
-    open_steps: [lazy iterator adapters, a persistent work-stealing pool]
+    reason: "stack/parallel has ordered map and filter, stable sorting, checked i64 sums and lazy map/filter chains over scoped workers. A persistent work-stealing pool is not here yet."
+    done_steps: [ordered map and filter, stable sorting, checked integer sums, lazy map and filter adapters]
+    open_steps: [a persistent work-stealing pool]
   - id: lib-kafka
     area: backend
     feature: "A Kafka client"

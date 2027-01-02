@@ -10,6 +10,8 @@ let plan = Parallel::new(4, 2).unwrap();
 let values = [1, 2, 3, 4, 5, 6, 7];
 assert_eq!(plan.map(&values, |n| n * n), [1, 4, 9, 16, 25, 36, 49]);
 assert_eq!(plan.filter(&values, |n| n % 2 == 0), [2, 4, 6]);
+let squares = plan.iter(&values).map(|n| n * n).filter(|n| n % 2 == 0).collect();
+assert_eq!(squares, [4, 16, 36]);
 let input = [(2, "one"), (1, "two"), (1, "three"), (3, "four")];
 assert_eq!(plan.sort_by(&input, |a, b| a.0.cmp(&b.0)), [
     (1, "two"), (1, "three"), (2, "one"), (3, "four"),
@@ -32,6 +34,14 @@ before the call returns; there is no pool to keep alive between calls.
 Callbacks can run in any order and overlap. Map and filter return items in
 input order, including duplicates, like their sequential forms.
 
+Use `iter` to chain `map` and `filter` without starting work or making an
+intermediate vector. `collect` runs the whole chain for each item in a
+worker's chunk and puts the kept results in a single vector in input order.
+Each item starts as a reference to the slice; a filter borrows the current
+item, so one before the first map sees a reference to that reference.
+Callbacks run in chain order for each item, but those for different items
+may overlap. The chain does not implement the sequential `Iterator` trait.
+
 `sort` uses the items' order. `sort_by` takes a comparator that must give a
 consistent total order. Workers clone and stably sort the chunks, then the
 caller merges adjacent sorted runs. Equal items keep their original order
@@ -53,6 +63,5 @@ A callback panic does not return a partial result. By default it aborts a
 program built with Rattle, with the panic message. In one built with
 `--panic unwind`, as the tests here are, the call panics.
 
-This crate does not yet provide lazy iterator adapters or a persistent
-pool. It is tested, not proved. Run `stack/test.sh parallel` and
+This crate does not yet provide a persistent pool. It is tested, not proved. Run `stack/test.sh parallel` and
 `python3 -B stack/controls.py parallel` with the stack's pinned compiler.
