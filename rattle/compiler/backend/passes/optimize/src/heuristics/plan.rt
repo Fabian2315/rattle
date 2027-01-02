@@ -552,7 +552,7 @@ impl<'l> Plan<'l> {
         }
     }
 
-    /// Computes the loop-depth cutoff below which most chosen functions count as shallow in a large program.
+    /// Computes the loop-depth cutoff for the size-dependent shallow share of chosen functions.
     fn find_usual_depth(&self) -> u32 {
         let (mut counts, mut total) = ([0u64; DEPTHS], 0u64);
         'nodes: for id in 0..self.choices.len() {
@@ -583,7 +583,7 @@ impl<'l> Plan<'l> {
         self.choice(id).loops_above < self.usual_depth
     }
 
-    /// Reports whether this node is inside at least one loop.
+    /// Reports whether this node has at least one loop above it on a call chain.
     pub fn is_in_loop(&self, id: NodeId) -> bool
         requires { id < length self.now.choices }
     {
@@ -634,14 +634,14 @@ impl<'l> Plan<'l> {
         statements
     }
 
-    /// Reports whether this function is too large for ordinary inlining, by size or by outgrowing its budget.
+    /// Reports whether this function is too large for ordinary inlining, by statement count or because it is treated as outgrown.
     pub fn is_large(&self, id: NodeId) -> bool
         requires { id < length self.now.choices }
     {
         self.node(id).size > MAX_ORDINARY_STATEMENTS || self.has_outgrown(id)
     }
 
-    /// Reports whether this node has been recorded as having grown beyond its inlining budget.
+    /// Reports whether earlier builds marked this node as outgrown (large frames), or every node is held back after repeated tries.
     pub fn has_outgrown(&self, id: NodeId) -> bool
         requires { id < length self.now.choices }
     {
@@ -676,7 +676,7 @@ impl<'l> Plan<'l> {
         }
     }
 
-    /// Reports whether the given term instance is exposed outside this crate and must be kept.
+    /// Reports whether this term instance is exposed (reachable indirectly, such as by pointer or table) and must be kept.
     pub fn is_exposed(&self, instance: TermId) -> bool {
         self.graph.exposed.contains(&instance)
     }
