@@ -767,7 +767,7 @@ fn tested_part(plan: &Plan, previous: Option<Tag>, source: Operand) -> Option<Pa
     Some(tag.part)
 }
 
-/// Whether the statement ends the body so no later statement in it can run.
+/// Whether the statement is an `Exit`, `Return`, `Abort`, or `Unreachable`, so nothing after it in the body runs. Nested bodies are not inspected.
 #[inline]
 pub fn ends_body(statement: &Statement<'_>) -> bool
     ensures { is_jump (statement_of statement.now) ≡ result }
