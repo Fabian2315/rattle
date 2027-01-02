@@ -112,6 +112,7 @@ KNOWN_TEST_FAILS=(
   "ui_pwa::tests::a_page_asked_for_by_its_folder_or_with_a_query_is_the_kept_one|it starts a process, which Rattle's std does not do yet"
   "ui_pwa::tests::the_worker_shows_each_push_message_and_opens_only_its_own_pages|it starts a process, which Rattle's std does not do yet"
   "ui_web::tests::push::an_unsubscribe_waits_for_the_subscribe_before_it|it starts a process, which Rattle's std does not do yet"
+  "ui_web::tests::push::what_holds_is_told_after_the_subscribe_before_it|it starts a process, which Rattle's std does not do yet"
   "docs::tests::a_search_finds_names_the_best_match_first|it starts a process, which Rattle's std does not do yet"
   "bindgen::tests::the_c_compiler_agrees_with_every_layout_and_constant|it starts a process, which Rattle's std does not do yet"
   "bindgen::tests::an_array_without_a_length_has_its_place_and_its_element_checked|it starts a process, which Rattle's std does not do yet"
