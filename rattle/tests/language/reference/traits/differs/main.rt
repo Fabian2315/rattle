@@ -3,24 +3,6 @@
 
 #![dialect(Rust)]
 
-// reference: trait.dyn-generic
-trait Show {
-    fn show<T: std::fmt::Debug>(&self, value: T);
-}
-
-struct Console;
-
-impl Show for Console {
-    fn show<T: std::fmt::Debug>(&self, value: T) {
-        println!("{value:?}");
-    }
-}
-
-fn show_to(out: &dyn Show) {
-    out.show(7u8);
-    out.show(false);
-}
-
 // reference: trait.dyn-by-value
 trait Take {
     fn take(self) -> u32;
@@ -56,7 +38,6 @@ fn side_of(shape: &dyn Side) -> u32 {
 }
 
 fn main() {
-    show_to(&Console);
     println!("{}", unpack(Box::new(Parcel(41))));
     println!("{}", side_of(&Square(23)));
 }

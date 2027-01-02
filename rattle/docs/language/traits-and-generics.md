@@ -32,7 +32,7 @@ r[trait.dyn]
 `Box<dyn Trait>` holds a value of any type that has the trait, and a call picks the method at run time.
 
 r[trait.dyn-generic] differs
-In the Rust dialect a method with a type parameter can be called through `&dyn Trait`. Rust refuses the trait object (E0038) unless the generic method is excluded from it, for example by `where Self: Sized`. For a call that works in both languages, take `&T` with `T: Trait` instead.
+In the Rust dialect a method with a type parameter can be [called through `&dyn Trait`](../../tests/language/reference/traits/differs/generic.rt). The proof generator cannot yet handle that call. Rust refuses the trait object (E0038) unless the generic method is excluded from it, for example by `where Self: Sized`. For a call that works in both languages, take `&T` with `T: Trait` instead.
 
 r[trait.dyn-by-value] differs
 The Rust dialect lets a `Box<dyn Trait>` call a method that takes `self` by value. Rust permits the trait object but refuses that call (E0161): it cannot move out a value of unknown size.
