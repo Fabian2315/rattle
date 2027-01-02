@@ -576,7 +576,7 @@ def broken_by_merge(head):
 def dispatch_main_gates(paths):
     """A merge by GITHUB_TOKEN starts no push runs; start main's gates by hand."""
     wanted = ["antt.yml"]
-    if any(p.startswith("antt/") for p in paths):
+    if needs_landing(p for p in paths if p.startswith("antt/")):   # (the same code of AnTT, and the paths of platforms.yml)
         wanted.append("platforms.yml")
     if needs_landing(paths):
         wanted.append("landing.yml")
