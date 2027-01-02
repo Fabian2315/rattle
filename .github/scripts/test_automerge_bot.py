@@ -1,7 +1,10 @@
 """automerge_bot.py: boxes, notes, merges and the caps the search answer feeds."""
 import datetime as dt
+import fnmatch
+import re
 import subprocess
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import automerge_bot as B
@@ -303,9 +306,23 @@ class MainGateDispatch(unittest.TestCase):
 
     def test_landing_is_dispatched_only_for_antt_code(self):
         self.assertEqual(self.dispatched(["antt/crates/a.rs"]), ["antt.yml", "platforms.yml", "landing.yml"])
-        self.assertEqual(self.dispatched(["antt/README.md", "antt/docs/a.rs"]), ["antt.yml", "platforms.yml"])
+        self.assertEqual(self.dispatched(["antt/README.md", "antt/docs/a.rs"]), ["antt.yml"])
         self.assertEqual(self.dispatched([".github/workflows/landing.yml"]), ["antt.yml", "landing.yml"])
         self.assertEqual(self.dispatched(["stack/a.rs"]), ["antt.yml", "stack-cloud.yml"])
+
+    def test_platforms_starts_for_the_files_that_the_bot_starts_it_for(self):
+        text = (Path(B.__file__).parents[1] / "workflows" / "platforms.yml").read_text(encoding="utf-8")
+        lists = re.findall(r"^    paths: \[(.*)\]$", text, re.M)
+        self.assertEqual(len(lists), 2)   # of a push and of a pull request
+        for line in lists:
+            rows = [row.strip().strip('"') for row in line.split(",")]
+            for path in ("antt/crates/a.rs", "antt/lib/a.antt", "antt/Cargo.lock", "antt/README.md", "antt/crates/a/README.md",
+                         "antt/docs/a.rs", "docs/a.rs", "stack/a.rt"):
+                starts = False
+                for row in rows:   # (the last row that matches decides; fnmatch's star crosses folders, like **)
+                    if fnmatch.fnmatchcase(path, row.lstrip("!")):
+                        starts = not row.startswith("!")
+                self.assertEqual(starts, "platforms.yml" in self.dispatched([path]), path)
 
     def test_the_old_path_of_a_rename_also_asks_for_landing(self):
         self.assertEqual(self.dispatched(["antt/docs/a.rt", "antt/src/a.rt"]),
