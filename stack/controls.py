@@ -8222,6 +8222,10 @@ CONTROLS = [
     ("yaml", "yaml/src/block/scalar.rt",
      "usize::from(last_spaced.is_some() && breaks > 0)", "usize::from(breaks > 0)",
      "block_chomping_respects_real_breaks_even_at_eof"),
+    ("yaml", "yaml/src/block.rt",
+     "if ended { raw.strip_suffix('\\r').unwrap_or(raw) } else { raw }",
+     "raw.strip_suffix('\\r').unwrap_or(raw)",
+     "bare_carriage_returns_are_refused_instead_of_discarded"),
     # tls controls begin
     ("tls", "tls/src/error.rt",
      "(112, AlertDescription::UnrecognizedName),", "(111, AlertDescription::UnrecognizedName),",

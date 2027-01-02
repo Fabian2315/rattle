@@ -317,6 +317,24 @@ fn block_chomping_respects_real_breaks_even_at_eof() {
 }
 
 #[test]
+fn bare_carriage_returns_are_refused_instead_of_discarded() {
+    for (source, line, column) in [
+        ("|\n  x\r", 2, 4),
+        (">+\r\n  é\r", 2, 5),
+        ("|\n  x\ry\n", 2, 4),
+        ("|\r\n  x\r\r\n", 2, 4),
+        ("plain\r", 1, 6),
+        ("# comment\r", 1, 10),
+    ] {
+        assert_eq!(parse(source), Err(Refused { line, column, why: "raw control character" }), "{source:?}");
+    }
+    assert_eq!(parse("|\n  x"), Ok(text("x")));
+    assert_eq!(parse("|\n  x\n"), Ok(text("x\n")));
+    assert_eq!(parse("|\r\n  x\r\n"), Ok(text("x\n")));
+    assert_eq!(parse("\"\\r\""), Ok(text("\r")));
+}
+
+#[test]
 fn explicit_block_indent_counts_from_collection_not_header_column() {
     let source = "- |1- # one space\n first\n- >+2\n  second\n  line\n\n- key: |2\n    value\n  next:\n    |-1\n   below\n-\t|9-\n         third\n";
     assert_eq!(parse(source), Ok(Value::Sequence(vec![

@@ -108,7 +108,9 @@ impl<'a> Lines<'a> {
             Some(end) => (&self.rest[..end], &self.rest[end + 1..], true),
             None => (self.rest, "", false),
         };
-        Some(PhysicalLine { text: raw.strip_suffix('\r').unwrap_or(raw), remaining, ended })
+        // Strip CR only as part of CRLF. The raw-control scan rejects a bare CR.
+        let text = if ended { raw.strip_suffix('\r').unwrap_or(raw) } else { raw };
+        Some(PhysicalLine { text, remaining, ended })
     }
 
     /// Advances past the line returned by the current peek.
