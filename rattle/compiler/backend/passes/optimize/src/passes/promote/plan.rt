@@ -429,7 +429,7 @@ impl Plan {
         Some(id)
     }
 
-    /// Resolves one projection step from a part, returning the field or element target or `None` for other projections.
+    /// Resolves one projection step from a part, returning the target part, the same part when it stays in storage, or `None` when the projection cannot be resolved.
     fn step_within(&self, id: PartId, step: Projection) -> Option<PartId>
         requires { Has self.now id }
         ensures step { within_step (plan_of self.now) step id ≡ id_of result }
@@ -442,7 +442,7 @@ impl Plan {
         }
     }
 
-    /// Resolves a field projection, returning the same part when it stays in storage or its child part otherwise.
+    /// Resolves a field projection, returning the same part when it stays in storage, the child part when present in the plan, or `None` when that child is missing.
     fn field_within(&self, id: PartId, variant: u32, index: u32) -> Option<PartId>
         requires { Has self.now id }
         ensures step { Plans.field_within (plan_of self.now) variant index id ≡ id_of result }
@@ -484,7 +484,7 @@ impl Plan {
         false
     }
 
-    /// Classifies a statement as an access to promoted storage, or returns `None` when it does not touch a promoted part.
+    /// Classifies a statement as a resolved access to promoted storage, or returns `None` when no access is resolved (including some promoted accesses handled elsewhere).
     pub fn access(&self, statement: &Statement<'_>) -> Option<Access>
         requires { NamesOnly (HasLocal self.now) (statement_of statement.now) }
         ensures access { IsAccess self.now (statement_of statement.now) result }
@@ -504,7 +504,7 @@ impl Plan {
         }
     }
 
-    /// Builds the access for a store to a promoted place: a clear when `source` is an uninitialized composite for a covered part, otherwise a store.
+    /// Builds the access for a store to a promoted place: a candidate clear for a covered part when `source` is a composite constant, otherwise a store.
     #[inline]
     fn write(&self, place: &Place<'_>, source: Operand) -> Option<Access>
         requires { PlaceNames (HasLocal self.now) (place_of place.now) }
